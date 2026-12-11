@@ -1,0 +1,15 @@
+{
+  "name": "静夜 · 助眠",
+  "short_name": "静夜",
+  "description": "听雨、听海、跟着呼吸，安安稳稳睡一觉。不联网也能用。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070b1d",
+  "theme_color": "#0b1026",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
