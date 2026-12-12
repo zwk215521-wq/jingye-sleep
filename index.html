@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon.svg" />
-  <link rel="stylesheet" href="css/style.css?v=8" />
+  <link rel="stylesheet" href="css/style.css?v=9" />
 </head>
 <body>
   <canvas id="stars" aria-hidden="true"></canvas>
@@ -78,17 +78,17 @@
           </div>
         </div>
         <p class="breath-desc" id="breathDesc"></p>
+        <div class="breath-dur-wrap">
+          <div class="seg breath-seg" id="breathDurSeg" role="radiogroup" aria-label="调息时长">
+            <button class="seg-btn" data-dur="1" type="button">1 分钟</button>
+            <button class="seg-btn active" data-dur="3" type="button">3 分钟</button>
+            <button class="seg-btn" data-dur="5" type="button">5 分钟</button>
+            <button class="seg-btn" data-dur="10" type="button">10 分钟</button>
+            <button class="seg-btn" data-dur="0" type="button">随心</button>
+          </div>
+        </div>
         <div class="breath-controls">
-          <label class="select-wrap">时长
-            <select id="breathDuration">
-              <option value="1">1 分钟</option>
-              <option value="3" selected>3 分钟</option>
-              <option value="5">5 分钟</option>
-              <option value="10">10 分钟</option>
-              <option value="0">随心</option>
-            </select>
-          </label>
-          <button class="primary-btn" id="btnBreath">起息</button>
+          <button class="primary-btn breath-main-btn" id="btnBreath">起息</button>
         </div>
         <div class="toggles">
           <label class="switch"><input type="checkbox" id="breathTone" checked /><span></span>提示音</label>
@@ -158,38 +158,65 @@
     </nav>
   </div>
 
-  <!-- 定时弹窗 -->
+  <!-- 定时弹窗（纯触控，无需弹键盘，无刺眼系统下拉框） -->
   <div class="sheet-mask hidden" id="timerSheet">
     <div class="sheet">
       <div class="sheet-handle" aria-hidden="true"></div>
-      <h3>安眠定时</h3>
-      <p class="sheet-sub">临近尾声时，声息会如潮水般悄然退去，不惊清梦</p>
+      <div class="sheet-head">
+        <div>
+          <h3>安眠定时</h3>
+          <p class="sheet-sub">临近尾声时，声息会如潮水般悄然退去，不惊清梦</p>
+        </div>
+        <button class="text-btn" id="btnTimerClose">收起</button>
+      </div>
+
       <div class="timer-running hidden" id="timerRunningBar">
-        <span>尚余 <b id="timerSheetRem">00:00</b></span>
-        <button class="pill-btn" id="btnTimerPlus10" type="button">＋10 分钟</button>
+        <div class="timer-running-l">
+          <span class="timer-dot"></span>
+          <span>尚余 <b id="timerSheetRem">00:00</b></span>
+        </div>
+        <div class="timer-running-r">
+          <button class="pill-btn" id="btnTimerMinus5" type="button">－5 分</button>
+          <button class="pill-btn" id="btnTimerPlus10" type="button">＋10 分</button>
+        </div>
       </div>
+
       <div class="chip-row" id="timerChips">
-        <button class="chip" data-min="15">15 分钟</button>
-        <button class="chip" data-min="30">30 分钟</button>
-        <button class="chip" data-min="45">45 分钟</button>
-        <button class="chip" data-min="60">1 小时</button>
-        <button class="chip" data-min="90">1.5 小时</button>
-        <button class="chip" data-min="120">2 小时</button>
+        <button class="chip" data-min="15" type="button">15 分钟</button>
+        <button class="chip" data-min="30" type="button">30 分钟</button>
+        <button class="chip" data-min="45" type="button">45 分钟</button>
+        <button class="chip" data-min="60" type="button">1 小时</button>
+        <button class="chip" data-min="90" type="button">1.5 小时</button>
+        <button class="chip" data-min="120" type="button">2 小时</button>
       </div>
+
       <button class="chip end-guide-chip hidden" id="btnTimerEndGuide" type="button">✨ 随本篇入梦引导结束时渐隐息声</button>
-      <label class="custom-min">自定 <input type="number" id="timerCustom" min="1" max="600" inputmode="numeric" placeholder="分钟" /> 分钟
-        <button class="text-btn" id="btnTimerCustom">定下</button></label>
-      <label class="custom-min">渐隐时长
-        <select id="fadeLen">
-          <option value="1">1 分钟</option>
-          <option value="5">5 分钟</option>
-          <option value="10" selected>10 分钟</option>
-          <option value="20">20 分钟</option>
-        </select>
-      </label>
+
+      <div class="timer-slider-box">
+        <div class="timer-slider-head">
+          <span>自由滑选时长</span>
+          <b id="timerSliderVal">30 分钟</b>
+        </div>
+        <div class="timer-slider-row">
+          <button class="step-btn" id="btnSliderMinus" type="button" aria-label="减 5 分钟">－</button>
+          <input type="range" id="timerRange" min="5" max="180" step="5" value="30" aria-label="自定定时时长" />
+          <button class="step-btn" id="btnSliderPlus" type="button" aria-label="加 5 分钟">＋</button>
+        </div>
+      </div>
+
+      <div class="voice-opt-row timer-fade-row">
+        <span>渐隐时长</span>
+        <div class="seg" id="fadeLenSeg" role="radiogroup" aria-label="渐隐时长">
+          <button class="seg-btn" data-fade="1" type="button">1 分</button>
+          <button class="seg-btn" data-fade="5" type="button">5 分</button>
+          <button class="seg-btn active" data-fade="10" type="button">10 分</button>
+          <button class="seg-btn" data-fade="20" type="button">20 分</button>
+        </div>
+      </div>
+
       <div class="sheet-actions">
         <button class="text-btn" id="btnTimerCancel">不设定时</button>
-        <button class="primary-btn" id="btnTimerClose">完成</button>
+        <button class="primary-btn" id="btnTimerApply">定下此时</button>
       </div>
     </div>
   </div>
@@ -245,8 +272,8 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="js/audio.js?v=8"></script>
-  <script src="js/data.js?v=8"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/audio.js?v=9"></script>
+  <script src="js/data.js?v=9"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>
