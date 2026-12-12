@@ -4,16 +4,42 @@
   const $$ = (s) => document.querySelectorAll(s);
   const META = Object.fromEntries(SOUND_META.map((m) => [m.id, m]));
 
-  /* ---------- 状态持久化 ---------- */
+  /* ---------- 状态持久化（容错保护） ---------- */
   const KEY = 'jingye-state-v1';
+  let savedRaw = {};
+  try { savedRaw = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { savedRaw = {}; }
   const state = Object.assign({
     mix: {}, master: 0.7, userPresets: [], fadeLen: 10,
     breath: { pattern: '478', dur: 3, tone: true, vib: false }, guideVoice: true,
     voice: { id: 'yunxi', speed: 'normal', warm: true },
-  }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+  }, savedRaw);
+  state.mix = state.mix && typeof state.mix === 'object' ? state.mix : {};
+  state.userPresets = Array.isArray(state.userPresets) ? state.userPresets : [];
+  state.breath = Object.assign({ pattern: '478', dur: 3, tone: true, vib: false }, state.breath);
   state.voice = Object.assign({ id: 'yunxi', speed: 'normal', warm: true }, state.voice);
-  const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { } };
   let paused = true; // 打开时不自动播放（浏览器也不允许）
+
+  /* ---------- 防息屏锁（熄灯/调息/入梦时防止手机锁屏中断） ---------- */
+  let wakeLock = null;
+  function needWakeLock() {
+    const dimOpen = !$('#dimLayer').classList.contains('hidden');
+    return dimOpen || breathOn || gPlaying;
+  }
+  async function syncWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    const want = needWakeLock() && !document.hidden;
+    if (want && !wakeLock) {
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } catch (e) { /* 省电模式或权限拒绝时静默跳过 */ }
+    } else if (!want && wakeLock) {
+      try { await wakeLock.release(); } catch (e) { }
+      wakeLock = null;
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncWakeLock(); });
 
   function toast(msg) {
     const t = $('#toast');
@@ -189,14 +215,30 @@
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+  /* ---------- 留存场景弹窗 ---------- */
+  const presetSheet = $('#presetSheet');
+  const presetInput = $('#presetNameInput');
+  function closePresetSheet() { presetSheet.classList.add('hidden'); }
+  function confirmSavePreset() {
+    const ids = Object.keys(state.mix);
+    if (!ids.length) { closePresetSheet(); return; }
+    const name = (presetInput.value || '').trim().slice(0, 12) || '枕月听雨';
+    state.userPresets.push({ name, tip: ids.map((i) => META[i].name).join(' · '), mix: { ...state.mix } });
+    save(); renderPresets(); closePresetSheet();
+    toast(`已将「${name}」留存于夜色场景`);
+  }
   $('#btnSavePreset').addEventListener('click', () => {
     const ids = Object.keys(state.mix);
     if (!ids.length) return toast('先择几缕声响，再留存此刻吧');
-    const name = prompt('为这一刻起个名字', '枕月听雨');
-    if (!name) return;
-    state.userPresets.push({ name: name.slice(0, 12), tip: ids.map((i) => META[i].name).join(' · '), mix: { ...state.mix } });
-    save(); renderPresets(); toast('已将此刻留存于夜色场景');
+    $('#presetPreview').textContent = '当前混音：' + ids.map((i) => META[i].name).join(' · ');
+    presetInput.value = '';
+    presetSheet.classList.remove('hidden');
+    setTimeout(() => presetInput.focus(), 80);
   });
+  $('#btnPresetCancel').addEventListener('click', closePresetSheet);
+  $('#btnPresetConfirm').addEventListener('click', confirmSavePreset);
+  presetSheet.addEventListener('click', (e) => { if (e.target === presetSheet) closePresetSheet(); });
+  presetInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') confirmSavePreset(); });
   $('#btnClearAll').addEventListener('click', () => {
     SleepAudio.ids.forEach((id) => SleepAudio.stop(id));
     state.mix = {}; paused = true; save(); render(); syncMedia();
@@ -289,8 +331,8 @@
     $('#dimSub').textContent = timerEnd ? '尚余 ' + fmt(timerEnd - Date.now()) : (paused ? '' : '声息犹伴');
   }
   let dimId;
-  function openDim() { dim.classList.remove('hidden'); updateDim(); dimId = setInterval(updateDim, 1000); }
-  function closeDim() { dim.classList.add('hidden'); clearInterval(dimId); }
+  function openDim() { dim.classList.remove('hidden'); updateDim(); dimId = setInterval(updateDim, 1000); syncWakeLock(); }
+  function closeDim() { dim.classList.add('hidden'); clearInterval(dimId); syncWakeLock(); }
   $('#btnDim').addEventListener('click', openDim);
   dim.addEventListener('click', closeDim);
 
@@ -323,6 +365,7 @@
   function startBreath() {
     if (B.tone) SleepAudio.init();
     breathOn = true; rounds = 0; breathStart = Date.now();
+    syncWakeLock();
     $('#btnBreath').textContent = '收息';
     $('#breathPhase').textContent = '静心';
     $('#breathCount').textContent = '3';
@@ -358,6 +401,7 @@
   }
   function stopBreath() {
     breathOn = false;
+    syncWakeLock();
     breathTimers.forEach(clearTimeout); breathTimers = [];
     $('#btnBreath').textContent = '起息';
     $('#breathPhase').textContent = '静心';
@@ -450,7 +494,7 @@
   if (hasSysTTS) { loadSystemVoices(); speechSynthesis.onvoiceschanged = loadSystemVoices; }
 
   // 优先加载静态离线高品质人声包（线上 GitHub Pages / 手机离线均可直接使用）
-  fetch('voices/manifest.json').then((r) => (r.ok ? r.json() : null)).then((pack) => {
+  fetch('voices/manifest.json?v=7').then((r) => (r.ok ? r.json() : null)).then((pack) => {
     if (pack && Array.isArray(pack.voices) && pack.voices.length) {
       packMode = true;
       voiceList = pack.voices;
@@ -553,9 +597,11 @@
       if (seq !== voiceReqSeq) return;
       gUtter = null;
       voiceSpeaking = false;
+      SleepAudio.setDuck(false);
       onDone && onDone();
     };
     voiceSpeaking = true;
+    SleepAudio.setDuck(true);
     speechSynthesis.speak(u);
   }
 
@@ -602,18 +648,22 @@
       voiceAudio.onended = () => {
         if (seq !== voiceReqSeq) return;
         voiceSpeaking = false;
+        SleepAudio.setDuck(false);
         onDone && onDone();
       };
       voiceAudio.onerror = () => {
         if (seq !== voiceReqSeq) return;
+        SleepAudio.setDuck(false);
         speakSystem(text, seq, onDone);
       };
       SleepAudio.ready().then(() => {
         if (seq !== voiceReqSeq) return;
         SleepAudio.attachVoice(voiceAudio, V.warm);
+        SleepAudio.setDuck(true);
         return voiceAudio.play();
       }).catch(() => {
         if (seq !== voiceReqSeq) return;
+        SleepAudio.setDuck(false);
         speakSystem(text, seq, onDone);
       });
     } else {
@@ -636,14 +686,31 @@
     });
   }
 
-  function openVoiceSheet() { updateVoiceUI(); voiceSheet.classList.remove('hidden'); }
+  let resumeGuideAfterVoice = false;
+  function openVoiceSheet() {
+    if (gPlaying) {
+      resumeGuideAfterVoice = true;
+      guidePause();
+    } else {
+      resumeGuideAfterVoice = false;
+    }
+    updateVoiceUI();
+    voiceSheet.classList.remove('hidden');
+  }
   function closeVoiceSheet() {
     if (previewingId) stopVoice();
     voiceSheet.classList.add('hidden');
+    if (resumeGuideAfterVoice && guide) {
+      resumeGuideAfterVoice = false;
+      guidePlay();
+    }
   }
   $('#voiceBar').addEventListener('click', (e) => {
     if (e.target.closest('#btnQuickPreview')) return;
     openVoiceSheet();
+  });
+  $('#voiceBar').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openVoiceSheet(); }
   });
   $('#btnQuickPreview').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -752,9 +819,9 @@
     setTimeout(runStep, 600);
   }
   function restartStep() { showStep(); if (gPlaying) setTimeout(runStep, 600); else stopVoice(); }
-  function guidePlay() { gPlaying = true; $('#btnGuidePlay').textContent = '❚❚'; runStep(); }
+  function guidePlay() { gPlaying = true; syncWakeLock(); $('#btnGuidePlay').textContent = '❚❚'; runStep(); }
   function guidePause() {
-    gPlaying = false; clearTimeout(gTimer);
+    gPlaying = false; syncWakeLock(); clearTimeout(gTimer);
     stopVoice();
     $('#btnGuidePlay').textContent = '▶';
   }
@@ -771,13 +838,21 @@
     if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     if (e.key === 'd' || e.key === 'D') dim.classList.contains('hidden') ? openDim() : closeDim();
-    if (e.key === 'Escape') { closeDim(); sheet.classList.add('hidden'); closeVoiceSheet(); }
+    if (e.key === 'Escape') { closeDim(); sheet.classList.add('hidden'); closeVoiceSheet(); closePresetSheet(); }
   });
 
   render();
 
-  /* ---------- PWA 离线 ---------- */
+  /* ---------- PWA 离线与自动更新 ---------- */
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => { });
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloading) return;
+      swReloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      reg.update().catch(() => { });
+    }).catch(() => { });
   }
 })();

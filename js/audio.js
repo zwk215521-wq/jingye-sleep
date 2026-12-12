@@ -4,7 +4,7 @@
  */
 const SleepAudio = (() => {
   let ctx = null;
-  let master, fadeGain, comp;
+  let master, duckGain, fadeGain, comp;
   const bufs = {};
   const layers = {}; // id -> { gain, inst, vol }
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -20,13 +20,15 @@ const SleepAudio = (() => {
     ctx = new AC({ latencyHint: 'playback' });
     master = ctx.createGain();
     master.gain.value = 0.49;
+    duckGain = ctx.createGain();
+    duckGain.gain.value = 1;
     fadeGain = ctx.createGain();
     comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 4;
     comp.attack.value = 0.02;
     comp.release.value = 0.4;
-    master.connect(fadeGain).connect(comp);
+    master.connect(duckGain).connect(fadeGain).connect(comp);
     comp.connect(ctx.destination);
 
     bufs.white = makeNoise('white');
@@ -132,6 +134,7 @@ const SleepAudio = (() => {
     g.gain.linearRampToValueAtTime(peak, t + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     chain(s, fl, g, pn, out);
+    s.onended = () => { try { pn.disconnect(); } catch (e) { } };
     s.start(t); s.stop(t + dur + 0.05);
   }
 
@@ -167,6 +170,7 @@ const SleepAudio = (() => {
         }
         g.gain.setTargetAtTime(0.0001, tt, len / 4);
         chain(src, lp, g, pn, out);
+        src.onended = () => { try { pn.disconnect(); } catch (e) { } };
         src.stop(tt + len + 1);
         return rnd(18, 50);
       });
@@ -293,6 +297,7 @@ const SleepAudio = (() => {
             g.gain.linearRampToValueAtTime(amp * a * 0.5, t + 0.04);
             g.gain.setTargetAtTime(0.0001, t + 0.04, dec / 4);
             chain(o, g, lp);
+            o.onended = () => { try { g.disconnect(); } catch (e) { } };
             o.start(t); o.stop(t + dec + 1);
           });
         });
@@ -347,6 +352,14 @@ const SleepAudio = (() => {
   function setMaster(v) {
     if (!ctx) init();
     master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.1);
+    // 总音量拉到 0 时人声同步静音，否则保持清晰基准响度
+    if (voiceGainNode) voiceGainNode.gain.setTargetAtTime(v <= 0.005 ? 0 : 1.0, ctx.currentTime, 0.1);
+  }
+  function setDuck(active) { // 人声轻吟时，背景自然声柔和退让 35%，停顿后缓回
+    if (!ctx || !duckGain) return;
+    const t = ctx.currentTime;
+    duckGain.gain.cancelScheduledValues(t);
+    duckGain.gain.setTargetAtTime(active ? 0.65 : 1.0, t, active ? 0.25 : 0.9);
   }
   function setFade(v) { // 0~1，定时渐弱用
     if (!ctx) return;
@@ -374,7 +387,7 @@ const SleepAudio = (() => {
   }
 
   /* ---------- 冥想人声温暖柔声滤镜 & 离线片段播放 ---------- */
-  let voiceAttached = false, voiceWarmShelf = null, voiceWarmLP = null, voiceBus = null;
+  let voiceAttached = false, voiceWarmShelf = null, voiceWarmLP = null, voiceGainNode = null, voiceBus = null;
   let warmEnabled = true;
   let activeClipSrc = null, activeClipGain = null;
 
@@ -387,8 +400,8 @@ const SleepAudio = (() => {
     voiceWarmLP = ctx.createBiquadFilter();
     voiceWarmLP.type = 'lowpass';
     voiceWarmLP.Q.value = 0.6;
-    const vg = gain(1.0);
-    chain(voiceWarmShelf, voiceWarmLP, vg, fadeGain);
+    voiceGainNode = gain(1.0);
+    chain(voiceWarmShelf, voiceWarmLP, voiceGainNode, fadeGain);
     voiceBus = voiceWarmShelf;
     setVoiceWarm(warmEnabled);
     return voiceBus;
@@ -429,9 +442,10 @@ const SleepAudio = (() => {
           g.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
         }
         s.onended = null;
-        setTimeout(() => { try { s.stop(); } catch (e) { } }, 150);
+        setTimeout(() => { try { s.stop(); g && g.disconnect(); } catch (e) { } }, 180);
       } catch (e) { }
     }
+    setDuck(false);
   }
 
   function playClip(audioBuf, start, dur, { rate = 1, warm = true, onDone } = {}) {
@@ -443,24 +457,29 @@ const SleepAudio = (() => {
     s.playbackRate.value = rate;
     const g = gain(0);
     const t = ctx.currentTime;
-    const playDur = Math.max(0.1, dur / rate);
+    // W3C Web Audio 规范：start(when, offset, duration) 的 duration 是渲染墙钟时长，必须按 dur / rate 计算
+    const playDur = Math.max(0.12, dur / rate);
+    const fadeIn = Math.min(0.035, playDur * 0.12);
+    const fadeOut = Math.min(0.06, playDur * 0.15);
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(1, t + Math.min(0.04, playDur * 0.15));
-    g.gain.setValueAtTime(1, t + Math.max(0.04, playDur - 0.06));
+    g.gain.linearRampToValueAtTime(1, t + fadeIn);
+    g.gain.setValueAtTime(1, t + Math.max(fadeIn, playDur - fadeOut));
     g.gain.linearRampToValueAtTime(0, t + playDur);
     s.connect(g).connect(bus);
     activeClipSrc = s;
     activeClipGain = g;
+    setDuck(true);
     s.onended = () => {
-      if (activeClipSrc === s) { activeClipSrc = null; activeClipGain = null; }
+      if (activeClipSrc === s) { activeClipSrc = null; activeClipGain = null; setDuck(false); }
+      try { g.disconnect(); } catch (e) { }
       onDone && onDone();
     };
-    s.start(t, start, dur + 0.04);
+    s.start(t, start, playDur + 0.01);
     return stopClip;
   }
 
   return {
-    init, ready, start, stop, setVol, setMaster, setFade, resetFade, tone,
+    init, ready, start, stop, setVol, setMaster, setDuck, setFade, resetFade, tone,
     attachVoice, setVoiceWarm, decodeAudio, playClip, stopClip,
     isOn: (id) => !!layers[id],
     active: () => Object.keys(layers).map((id) => ({ id, vol: layers[id].vol })),
