@@ -396,6 +396,13 @@ select option { background: #161b3f; }
 .chip.active { background: var(--card-on); border-color: var(--line-on); color: #fff6e6; }
 .custom-min { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--muted); }
 .custom-min input { width: 84px; }
+.text-input {
+  width: 100%; padding: 12px 15px; border-radius: 14px; font: inherit; font-size: 15px;
+  background: var(--card); color: var(--text); border: 1px solid var(--line); outline: none;
+  transition: border-color .2s, background .2s;
+}
+.text-input:focus { border-color: var(--line-on); background: rgba(255, 255, 255, 0.07); }
+.text-input::placeholder { color: var(--muted); opacity: 0.7; }
 .sheet-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
 
 /* 暗屏 */
