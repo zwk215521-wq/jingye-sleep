@@ -1,15 +1,26 @@
-/* 静夜 · 应用逻辑 */
+/* 静夜 · 应用逻辑（手机单手场景与手势交互增强版） */
 (() => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => document.querySelectorAll(s);
   const META = Object.fromEntries(SOUND_META.map((m) => [m.id, m]));
+  const TAB_ORDER = ['sounds', 'breath', 'guide'];
+
+  /* ---------- 轻触觉反馈 ---------- */
+  function haptic(kind = 'tap') {
+    if (!navigator.vibrate) return;
+    try {
+      if (kind === 'tick') navigator.vibrate(6);
+      else if (kind === 'double') navigator.vibrate([14, 40, 18]);
+      else navigator.vibrate(10);
+    } catch (e) { }
+  }
 
   /* ---------- 状态持久化（容错保护） ---------- */
   const KEY = 'jingye-state-v1';
   let savedRaw = {};
   try { savedRaw = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { savedRaw = {}; }
   const state = Object.assign({
-    mix: {}, master: 0.7, userPresets: [], fadeLen: 10,
+    mix: {}, master: 0.7, userPresets: [], fadeLen: 10, dimAlpha: 0.36,
     breath: { pattern: '478', dur: 3, tone: true, vib: false }, guideVoice: true,
     voice: { id: 'yunxi', speed: 'normal', warm: true },
   }, savedRaw);
@@ -18,7 +29,33 @@
   state.breath = Object.assign({ pattern: '478', dur: 3, tone: true, vib: false }, state.breath);
   state.voice = Object.assign({ id: 'yunxi', speed: 'normal', warm: true }, state.voice);
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { } };
-  let paused = true; // 打开时不自动播放（浏览器也不允许）
+  let paused = true;
+  let onlyActive = false;
+  let currentTab = 'sounds';
+
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove('show'), 2400);
+  }
+
+  /* ---------- 手机返回键接管（防止误退整个应用） ---------- */
+  function pushOverlayHistory() {
+    try {
+      if (!history.state || !history.state.jingyeOverlay) {
+        history.pushState({ jingyeOverlay: true }, '');
+      }
+    } catch (e) { }
+  }
+  addEventListener('popstate', () => {
+    if (!dim.classList.contains('hidden')) { closeDim(); return; }
+    if (!voiceSheet.classList.contains('hidden')) { closeVoiceSheet(); return; }
+    if (!sheet.classList.contains('hidden')) { closeTimerSheet(); return; }
+    if (!presetSheet.classList.contains('hidden')) { closePresetSheet(); return; }
+    if (!$('#guidePlayer').classList.contains('hidden')) { closeGuidePlayer(); return; }
+  });
 
   /* ---------- 防息屏锁（熄灯/调息/入梦时防止手机锁屏中断） ---------- */
   let wakeLock = null;
@@ -33,7 +70,7 @@
       try {
         wakeLock = await navigator.wakeLock.request('screen');
         wakeLock.addEventListener('release', () => { wakeLock = null; });
-      } catch (e) { /* 省电模式或权限拒绝时静默跳过 */ }
+      } catch (e) { }
     } else if (!want && wakeLock) {
       try { await wakeLock.release(); } catch (e) { }
       wakeLock = null;
@@ -41,12 +78,43 @@
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncWakeLock(); });
 
-  function toast(msg) {
-    const t = $('#toast');
-    t.textContent = msg;
-    t.classList.add('show');
-    clearTimeout(toast._t);
-    toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+  /* ---------- 底部抽屉下拉关闭手势 ---------- */
+  function enableSheetDrag(maskEl, closeFn) {
+    const box = maskEl.querySelector('.sheet');
+    if (!box) return;
+    let sy = 0, sx = 0, dy = 0, dragging = false;
+    box.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || box.scrollTop > 0) return;
+      if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      sy = e.touches[0].clientY;
+      sx = e.touches[0].clientX;
+      dy = 0;
+      dragging = true;
+      box.style.transition = 'none';
+    }, { passive: true });
+    box.addEventListener('touchmove', (e) => {
+      if (!dragging) return;
+      const cy = e.touches[0].clientY - sy;
+      const cx = e.touches[0].clientX - sx;
+      if (cy > 0 && Math.abs(cy) > Math.abs(cx)) {
+        dy = cy;
+        box.style.transform = `translateY(${Math.min(dy * 0.85, 260)}px)`;
+      } else if (cy < -10) {
+        dragging = false;
+        box.style.transition = '';
+        box.style.transform = '';
+      }
+    }, { passive: true });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      box.style.transition = '';
+      box.style.transform = '';
+      if (dy > 75) { haptic('tap'); closeFn(); }
+      dy = 0;
+    };
+    box.addEventListener('touchend', endDrag, { passive: true });
+    box.addEventListener('touchcancel', endDrag, { passive: true });
   }
 
   /* ---------- 问候语 ---------- */
@@ -74,7 +142,7 @@
     function draw(ts) {
       requestAnimationFrame(draw);
       if (document.hidden || !$('#dimLayer').classList.contains('hidden')) return;
-      if (ts - last < 50) return; // ~20fps 足够，省电
+      if (ts - last < 50) return;
       last = ts;
       c.clearRect(0, 0, W, H);
       const t = ts / 1000;
@@ -103,27 +171,56 @@
     requestAnimationFrame(draw);
   })();
 
-  /* ---------- 导航 ---------- */
-  $$('.tab').forEach((b) => b.addEventListener('click', () => {
-    $$('.tab').forEach((x) => x.classList.toggle('active', x === b));
-    $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-' + b.dataset.page));
+  /* ---------- 导航与左右滑切页 ---------- */
+  function switchTab(page, vibrate = false) {
+    if (!TAB_ORDER.includes(page) || page === currentTab) return;
+    currentTab = page;
+    if (vibrate) haptic('tap');
+    $$('.tab').forEach((x) => x.classList.toggle('active', x.dataset.page === page));
+    $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-' + page));
     scrollTo({ top: 0 });
-  }));
+  }
+  $$('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.page, true)));
 
-  /* ---------- 声音网格 ---------- */
+  // 主区域横向轻滑切 Tab（自动避开横向滚动栏、滑块与冥想切句区）
+  (function bindPageSwipe() {
+    const stage = $('#mainStage');
+    let sx = 0, sy = 0, valid = false;
+    stage.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      if (e.target.closest('.presets, input[type=range], select, #guideSwipeArea')) { valid = false; return; }
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; valid = true;
+    }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      if (!valid || !e.changedTouches.length) return;
+      valid = false;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+        const idx = TAB_ORDER.indexOf(currentTab);
+        const next = dx < 0 ? idx + 1 : idx - 1;
+        if (next >= 0 && next < TAB_ORDER.length) switchTab(TAB_ORDER[next], true);
+      }
+    }, { passive: true });
+  })();
+
+  /* ---------- 声音网格（支持单击叠合 + 长按独听 Solo + 只看在听） ---------- */
   const grid = $('#soundGrid');
   grid.innerHTML = SOUND_META.map((m) => `
     <div class="sound" data-id="${m.id}" role="button" tabindex="0" aria-pressed="false">
       <div class="wave"><i></i><i></i><i></i></div>
       <div class="emo">${m.emo}</div>
-      <div class="name">${m.name}</div>
+      <div class="name"><span>${m.name}</span><span class="vol-num">60%</span></div>
       <div class="desc">${m.desc}</div>
-      <input type="range" min="1" max="100" value="60" aria-label="${m.name}音量" />
+      <input type="range" min="5" max="100" step="1" value="60" aria-label="${m.name}音量" />
     </div>`).join('');
 
   grid.querySelectorAll('.sound').forEach((el) => {
-    const id = el.dataset.id, range = el.querySelector('input');
+    const id = el.dataset.id, range = el.querySelector('input'), volNum = el.querySelector('.vol-num');
+    let lpTimer = null, didLongPress = false, sx = 0, sy = 0;
+
     const toggle = () => {
+      haptic('tap');
       if (state.mix[id] != null) {
         delete state.mix[id];
         SleepAudio.stop(id);
@@ -133,16 +230,52 @@
       }
       save(); render();
     };
-    el.addEventListener('click', (e) => { if (e.target !== range) toggle(); });
+
+    const clearLP = () => { clearTimeout(lpTimer); lpTimer = null; el.classList.remove('pressing'); };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.target === range || e.button === 2) return;
+      didLongPress = false;
+      sx = e.clientX; sy = e.clientY;
+      el.classList.add('pressing');
+      lpTimer = setTimeout(() => {
+        didLongPress = true;
+        el.classList.remove('pressing');
+        const keepVol = state.mix[id] != null ? state.mix[id] : Math.max(0.55, range.value / 100);
+        applyMix({ [id]: keepVol });
+        haptic('double');
+        toast(`独听一缕：${META[id].name}`);
+      }, 460);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!lpTimer) return;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clearLP();
+    });
+    el.addEventListener('pointerup', clearLP);
+    el.addEventListener('pointercancel', clearLP);
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); });
+
+    el.addEventListener('click', (e) => {
+      if (e.target === range) return;
+      if (didLongPress) { didLongPress = false; return; }
+      toggle();
+    });
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter') toggle(); });
     range.addEventListener('click', (e) => e.stopPropagation());
+    range.addEventListener('pointerdown', (e) => e.stopPropagation());
     range.addEventListener('input', () => {
       state.mix[id] = range.value / 100;
       range.style.setProperty('--p', range.value + '%');
+      volNum.textContent = range.value + '%';
       if (!paused) SleepAudio.setVol(id, state.mix[id]);
       renderPresets();
     });
     range.addEventListener('change', save);
+  });
+
+  $('#btnFilterActive').addEventListener('click', () => {
+    haptic('tap');
+    onlyActive = !onlyActive;
+    render();
   });
 
   function resumeAll() {
@@ -158,6 +291,7 @@
     syncMedia();
   }
   function togglePlay() {
+    haptic('tap');
     if (!Object.keys(state.mix).length) { applyMix(BUILTIN_PRESETS[0].mix); return; }
     paused ? resumeAll() : pauseAll();
     render();
@@ -170,8 +304,47 @@
     render();
   }
 
+  /* ---------- 一键入眠 & 随心一景（手机睡前高频场景） ---------- */
+  $('#btnQuickSleep').addEventListener('click', () => {
+    haptic('double');
+    if (!Object.keys(state.mix).length) {
+      applyMix(BUILTIN_PRESETS[0].mix);
+    } else if (paused) {
+      resumeAll(); render();
+    }
+    if (!timerEnd) setTimer(30, true);
+    toast('今夜安眠已启 · 30 分钟后渐隐息声，轻点 🌑 可熄灯');
+  });
+
+  function randomHarmonicMix() {
+    const bases = ['rain', 'ocean', 'wind', 'stream', 'brown', 'pink'];
+    const accents = ['fire', 'thunder', 'crickets', 'bowl'];
+    const b1 = bases[(Math.random() * bases.length) | 0];
+    const mix = { [b1]: +(0.48 + Math.random() * 0.25).toFixed(2) };
+    if (Math.random() < 0.75) {
+      const a1 = accents[(Math.random() * accents.length) | 0];
+      mix[a1] = +(0.3 + Math.random() * 0.3).toFixed(2);
+    } else {
+      const others = bases.filter((x) => x !== b1);
+      const b2 = others[(Math.random() * others.length) | 0];
+      mix[b2] = +(0.25 + Math.random() * 0.25).toFixed(2);
+    }
+    applyMix(mix);
+    haptic('double');
+    toast('随心一景：' + Object.keys(mix).map((i) => META[i].name).join(' · '));
+  }
+  $('#btnRandom').addEventListener('click', randomHarmonicMix);
+
   function render() {
     const ids = Object.keys(state.mix);
+    if (!ids.length) onlyActive = false;
+    grid.classList.toggle('only-active', onlyActive);
+
+    const fBtn = $('#btnFilterActive');
+    fBtn.classList.toggle('hidden', !ids.length);
+    fBtn.classList.toggle('active', onlyActive);
+    fBtn.textContent = onlyActive ? `显示全部` : `在听 (${ids.length})`;
+
     grid.querySelectorAll('.sound').forEach((el) => {
       const id = el.dataset.id, on = state.mix[id] != null;
       el.classList.toggle('on', on);
@@ -181,6 +354,7 @@
         const v = Math.round(state.mix[id] * 100);
         inp.value = v;
         inp.style.setProperty('--p', v + '%');
+        el.querySelector('.vol-num').textContent = v + '%';
       }
     });
     grid.classList.toggle('paused', paused);
@@ -188,6 +362,17 @@
     $('#btnPlayAll').textContent = playing ? '❚❚' : '▶';
     $('#nowPlaying').textContent = !ids.length ? '尚未起音 · 轻触 ▶ 听一场雨' :
       (playing ? '正在聆听：' : '暂歇：') + ids.map((i) => META[i].name).join(' · ');
+
+    // 更新一键入眠卡状态
+    const heroBtn = $('#btnQuickSleep');
+    const heroSub = $('#sleepHeroSub');
+    if (playing && timerEnd) {
+      heroBtn.textContent = '已开启';
+      heroSub.textContent = `正在伴眠 · 尚余 ${fmt(timerEnd - Date.now())}，轻点右上角 🌑 熄灯`;
+    } else {
+      heroBtn.textContent = '一键入眠';
+      heroSub.textContent = '一键起雨 · 定时 30 分钟渐隐 · 安心入睡';
+    }
     renderPresets();
   }
 
@@ -196,8 +381,11 @@
     const ka = Object.keys(a), kb = Object.keys(b);
     return ka.length === kb.length && ka.every((k) => k in b);
   };
+  function allPresets() {
+    return [...BUILTIN_PRESETS.map((p) => ({ ...p, user: false })), ...state.userPresets.map((p, i) => ({ ...p, user: true, idx: i }))];
+  }
   function renderPresets() {
-    const all = [...BUILTIN_PRESETS.map((p) => ({ ...p, user: false })), ...state.userPresets.map((p, i) => ({ ...p, user: true, idx: i }))];
+    const all = allPresets();
     $('#presets').innerHTML = all.map((p, i) => `
       <button class="preset ${sameMix(p.mix, state.mix) ? 'active' : ''}" data-i="${i}">
         ${p.user ? `<span class="del" data-del="${p.idx}" title="移除">×</span>` : ''}
@@ -206,11 +394,12 @@
     $('#presets').onclick = (e) => {
       const del = e.target.closest('[data-del]');
       if (del) {
+        haptic('tap');
         state.userPresets.splice(+del.dataset.del, 1); save(); renderPresets(); toast('已拂去此景');
         return;
       }
       const b = e.target.closest('.preset');
-      if (b) applyMix(all[+b.dataset.i].mix);
+      if (b) { haptic('tap'); applyMix(all[+b.dataset.i].mix); }
     };
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -218,33 +407,39 @@
   /* ---------- 留存场景弹窗 ---------- */
   const presetSheet = $('#presetSheet');
   const presetInput = $('#presetNameInput');
+  function openPresetSheet() {
+    const ids = Object.keys(state.mix);
+    if (!ids.length) return toast('先择几缕声响，再留存此刻吧');
+    $('#presetPreview').textContent = '当前混音：' + ids.map((i) => META[i].name).join(' · ');
+    presetInput.value = '';
+    presetSheet.classList.remove('hidden');
+    pushOverlayHistory();
+    setTimeout(() => presetInput.focus(), 100);
+  }
   function closePresetSheet() { presetSheet.classList.add('hidden'); }
   function confirmSavePreset() {
     const ids = Object.keys(state.mix);
     if (!ids.length) { closePresetSheet(); return; }
     const name = (presetInput.value || '').trim().slice(0, 12) || '枕月听雨';
     state.userPresets.push({ name, tip: ids.map((i) => META[i].name).join(' · '), mix: { ...state.mix } });
+    haptic('double');
     save(); renderPresets(); closePresetSheet();
     toast(`已将「${name}」留存于夜色场景`);
   }
-  $('#btnSavePreset').addEventListener('click', () => {
-    const ids = Object.keys(state.mix);
-    if (!ids.length) return toast('先择几缕声响，再留存此刻吧');
-    $('#presetPreview').textContent = '当前混音：' + ids.map((i) => META[i].name).join(' · ');
-    presetInput.value = '';
-    presetSheet.classList.remove('hidden');
-    setTimeout(() => presetInput.focus(), 80);
-  });
+  $('#btnSavePreset').addEventListener('click', openPresetSheet);
   $('#btnPresetCancel').addEventListener('click', closePresetSheet);
   $('#btnPresetConfirm').addEventListener('click', confirmSavePreset);
   presetSheet.addEventListener('click', (e) => { if (e.target === presetSheet) closePresetSheet(); });
   presetInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') confirmSavePreset(); });
+  enableSheetDrag(presetSheet, closePresetSheet);
+
   $('#btnClearAll').addEventListener('click', () => {
+    haptic('tap');
     SleepAudio.ids.forEach((id) => SleepAudio.stop(id));
-    state.mix = {}; paused = true; save(); render(); syncMedia();
+    state.mix = {}; paused = true; onlyActive = false; save(); render(); syncMedia();
   });
 
-  /* ---------- 播放条 ---------- */
+  /* ---------- 播放条（支持左右轻滑切换夜色场景） ---------- */
   $('#btnPlayAll').addEventListener('click', togglePlay);
   const mv = $('#masterVol');
   mv.value = Math.round(state.master * 100);
@@ -255,6 +450,29 @@
     SleepAudio.setMaster(state.master);
   });
   mv.addEventListener('change', save);
+
+  (function bindPlayerSwipe() {
+    const bar = $('#playerBar');
+    let sx = 0, sy = 0, ok = false;
+    bar.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || e.target === mv) { ok = false; return; }
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; ok = true;
+    }, { passive: true });
+    bar.addEventListener('touchend', (e) => {
+      if (!ok || !e.changedTouches.length) return;
+      ok = false;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const all = allPresets();
+        const cur = all.findIndex((p) => sameMix(p.mix, state.mix));
+        const next = dx < 0 ? (cur + 1) % all.length : (cur <= 0 ? all.length - 1 : cur - 1);
+        applyMix(all[next].mix);
+        haptic('tap');
+        toast(`夜色切换：${all[next].name}`);
+      }
+    }, { passive: true });
+  })();
 
   // 系统媒体控制（锁屏 / 耳机按键）
   function syncMedia() {
@@ -271,39 +489,83 @@
     navigator.mediaSession.setActionHandler('pause', () => { if (!paused) togglePlay(); });
   }
 
-  /* ---------- 睡眠定时 ---------- */
-  let timerEnd = 0, timerId = null;
+  /* ---------- 安眠定时（支持 ＋10 分钟续时 & 随本篇入梦结束停止） ---------- */
+  let timerEnd = 0, timerId = null, stopAfterGuide = false;
   const sheet = $('#timerSheet');
   $('#fadeLen').value = state.fadeLen;
-  $('#btnTimer').addEventListener('click', () => sheet.classList.remove('hidden'));
-  $('#btnTimerClose').addEventListener('click', () => sheet.classList.add('hidden'));
-  sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.classList.add('hidden'); });
+
+  function openTimerSheet() {
+    syncTimerSheetUI();
+    sheet.classList.remove('hidden');
+    pushOverlayHistory();
+  }
+  function closeTimerSheet() { sheet.classList.add('hidden'); }
+  function syncTimerSheetUI() {
+    const running = !!timerEnd;
+    $('#timerRunningBar').classList.toggle('hidden', !running);
+    if (running) $('#timerSheetRem').textContent = fmt(timerEnd - Date.now());
+    const showEndGuide = !!(guide && !$('#guidePlayer').classList.contains('hidden') && !guide.dynamic);
+    $('#btnTimerEndGuide').classList.toggle('hidden', !showEndGuide);
+    $('#btnTimerEndGuide').classList.toggle('active', stopAfterGuide);
+  }
+
+  $('#btnTimer').addEventListener('click', () => { haptic('tap'); openTimerSheet(); });
+  $('#btnTimerClose').addEventListener('click', closeTimerSheet);
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) closeTimerSheet(); });
+  enableSheetDrag(sheet, closeTimerSheet);
+
   $('#fadeLen').addEventListener('change', (e) => { state.fadeLen = +e.target.value; save(); });
   $('#timerChips').addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
-    if (c) { setTimer(+c.dataset.min); sheet.classList.add('hidden'); }
+    if (c) { haptic('tap'); stopAfterGuide = false; setTimer(+c.dataset.min); closeTimerSheet(); }
+  });
+  $('#btnTimerPlus10').addEventListener('click', () => {
+    if (!timerEnd) return;
+    haptic('tap');
+    timerEnd += 10 * 60000;
+    tickTimer();
+    syncTimerSheetUI();
+    toast('已续时 10 分钟');
+  });
+  $('#btnTimerEndGuide').addEventListener('click', () => {
+    haptic('tap');
+    stopAfterGuide = !stopAfterGuide;
+    if (stopAfterGuide) {
+      cancelTimer(true);
+      $('#timerLabel').textContent = '篇末';
+      $('#btnTimer').classList.add('on');
+      toast('本篇入梦引导结束后，将缓缓渐隐息声');
+    } else {
+      cancelTimer(true);
+      toast('已取消随篇末停止');
+    }
+    syncTimerSheetUI();
+    closeTimerSheet();
   });
   $('#btnTimerCustom').addEventListener('click', () => {
     const m = +$('#timerCustom').value;
-    if (m > 0) { setTimer(m); sheet.classList.add('hidden'); } else toast('请填入想伴眠的分钟数');
+    if (m > 0) { haptic('tap'); stopAfterGuide = false; setTimer(m); closeTimerSheet(); } else toast('请填入想伴眠的分钟数');
   });
-  $('#btnTimerCancel').addEventListener('click', () => { cancelTimer(); toast('已取消安眠定时'); sheet.classList.add('hidden'); });
+  $('#btnTimerCancel').addEventListener('click', () => {
+    haptic('tap'); stopAfterGuide = false; cancelTimer(); toast('已取消安眠定时'); closeTimerSheet();
+  });
 
-  function setTimer(min) {
+  function setTimer(min, silent = false) {
     cancelTimer(true);
     timerEnd = Date.now() + min * 60000;
     if (paused && Object.keys(state.mix).length) { resumeAll(); render(); }
     timerId = setInterval(tickTimer, 1000);
     tickTimer();
     $$('#timerChips .chip').forEach((c) => c.classList.toggle('active', +c.dataset.min === min));
-    toast(`${min} 分钟后悄然息声，尾声 ${Math.min(state.fadeLen, min)} 分钟渐隐`);
+    if (!silent) toast(`${min} 分钟后悄然息声，尾声 ${Math.min(state.fadeLen, min)} 分钟渐隐`);
   }
-  function cancelTimer(silent) {
+  function cancelTimer() {
     clearInterval(timerId); timerId = null; timerEnd = 0;
     SleepAudio.resetFade();
     $('#timerLabel').textContent = '定时';
     $('#btnTimer').classList.remove('on');
     $$('#timerChips .chip').forEach((c) => c.classList.remove('active'));
+    render();
   }
   const fmt = (ms) => {
     const s = Math.max(0, Math.ceil(ms / 1000)), h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, ss = s % 60;
@@ -313,6 +575,10 @@
     const rem = timerEnd - Date.now();
     $('#timerLabel').textContent = fmt(rem);
     $('#btnTimer').classList.add('on');
+    if (!sheet.classList.contains('hidden')) $('#timerSheetRem').textContent = fmt(rem);
+    if (!$('#sleepHero').classList.contains('hidden') && !paused && Object.keys(state.mix).length) {
+      $('#sleepHeroSub').textContent = `正在伴眠 · 尚余 ${fmt(rem)}，轻点右上角 🌑 熄灯`;
+    }
     const fadeMs = state.fadeLen * 60000;
     if (rem <= fadeMs) SleepAudio.setFade(Math.pow(Math.max(0, rem) / fadeMs, 2));
     if (rem <= 0) {
@@ -323,20 +589,90 @@
     }
   }
 
-  /* ---------- 暗屏模式 ---------- */
+  /* ---------- OLED 熄灯模式（防误触双击/长按退出 + 上下滑调微光 + 防烧屏微漂移） ---------- */
   const dim = $('#dimLayer');
+  const dimInner = $('#dimInner');
+  let dimId = null, dimIdleId = null, dimLastMin = -1;
+
+  function applyDimAlpha(a) {
+    state.dimAlpha = Math.max(0.14, Math.min(0.78, +a.toFixed(2)));
+    dim.style.setProperty('--dim-alpha', state.dimAlpha);
+  }
+  applyDimAlpha(state.dimAlpha);
+
+  function wakeDimTip() {
+    dim.classList.remove('idle');
+    clearTimeout(dimIdleId);
+    dimIdleId = setTimeout(() => dim.classList.add('idle'), 3000);
+  }
   function updateDim() {
     const d = new Date();
     $('#dimClock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    $('#dimSub').textContent = timerEnd ? '尚余 ' + fmt(timerEnd - Date.now()) : (paused ? '' : '声息犹伴');
+    $('#dimSub').textContent = timerEnd ? '尚余 ' + fmt(timerEnd - Date.now()) : (stopAfterGuide ? '随篇末渐隐' : (paused ? '' : '声息犹伴'));
+    // 每分钟轻微漂移像素防止 OLED 烧屏
+    if (d.getMinutes() !== dimLastMin) {
+      dimLastMin = d.getMinutes();
+      const ox = Math.round((Math.random() - 0.5) * 16);
+      const oy = Math.round((Math.random() - 0.5) * 16);
+      dimInner.style.transform = `translate(${ox}px, ${oy}px)`;
+    }
   }
-  let dimId;
-  function openDim() { dim.classList.remove('hidden'); updateDim(); dimId = setInterval(updateDim, 1000); syncWakeLock(); }
-  function closeDim() { dim.classList.add('hidden'); clearInterval(dimId); syncWakeLock(); }
+  function openDim() {
+    haptic('tap');
+    dim.classList.remove('hidden');
+    updateDim();
+    wakeDimTip();
+    pushOverlayHistory();
+    clearInterval(dimId);
+    dimId = setInterval(updateDim, 1000);
+    syncWakeLock();
+  }
+  function closeDim() {
+    dim.classList.add('hidden');
+    clearInterval(dimId);
+    clearTimeout(dimIdleId);
+    syncWakeLock();
+  }
   $('#btnDim').addEventListener('click', openDim);
-  dim.addEventListener('click', closeDim);
 
-  /* ---------- 呼吸引导 ---------- */
+  // 熄灯手势：双击或长按退出，上下滑调微光，单击仅微亮提示（防翻身误触）
+  (function bindDimGestures() {
+    let lastTap = 0, sy = 0, startAlpha = 0.36, moved = false, lp = null;
+    dim.addEventListener('pointerdown', (e) => {
+      sy = e.clientY;
+      startAlpha = state.dimAlpha;
+      moved = false;
+      clearTimeout(lp);
+      lp = setTimeout(() => {
+        if (!moved) { haptic('double'); closeDim(); }
+      }, 550);
+    });
+    dim.addEventListener('pointermove', (e) => {
+      const dy = sy - e.clientY;
+      if (Math.abs(dy) > 10) {
+        moved = true;
+        clearTimeout(lp);
+        applyDimAlpha(startAlpha + dy / 360);
+        wakeDimTip();
+      }
+    });
+    dim.addEventListener('pointerup', () => {
+      clearTimeout(lp);
+      if (moved) { save(); return; }
+      const now = Date.now();
+      if (now - lastTap < 320) {
+        lastTap = 0;
+        haptic('tap');
+        closeDim();
+      } else {
+        lastTap = now;
+        wakeDimTip();
+      }
+    });
+    dim.addEventListener('pointercancel', () => clearTimeout(lp));
+  })();
+
+  /* ---------- 调息引导 ---------- */
   const B = state.breath;
   const core = $('#breathCore');
   let breathOn = false, breathTimers = [], breathStart = 0, rounds = 0;
@@ -350,6 +686,7 @@
   $('#breathPatterns').addEventListener('click', (e) => {
     const b = e.target.closest('.bp');
     if (!b) return;
+    haptic('tap');
     B.pattern = b.dataset.id; save(); renderBreath();
     if (breathOn) { stopBreath(); startBreath(); }
   });
@@ -359,7 +696,7 @@
   $('#breathTone').addEventListener('change', (e) => { B.tone = e.target.checked; save(); });
   $('#breathVibrate').checked = B.vib;
   $('#breathVibrate').addEventListener('change', (e) => { B.vib = e.target.checked; save(); });
-  $('#btnBreath').addEventListener('click', () => (breathOn ? stopBreath() : startBreath()));
+  $('#btnBreath').addEventListener('click', () => { haptic('tap'); breathOn ? stopBreath() : startBreath(); });
 
   const later = (fn, ms) => breathTimers.push(setTimeout(fn, ms));
   function startBreath() {
@@ -396,6 +733,7 @@
   }
   function finishBreath() {
     stopBreath();
+    haptic('double');
     $('#breathPhase').textContent = '安然';
     $('#breathProgress').textContent = `已行 ${rounds} 轮，呼吸渐匀，愿今夜好梦`;
   }
@@ -419,8 +757,8 @@
   const voiceAudio = new Audio();
   voiceAudio.preload = 'auto';
 
-  let packMode = false;   // 静态高品质音频包（GitHub Pages & 手机离线均可用）
-  let neuralMode = false; // 本地 Python server.py 实时合成
+  let packMode = false;
+  let neuralMode = false;
   let voiceList = [];
   let sysVoices = [];
   let voiceReqSeq = 0;
@@ -428,7 +766,7 @@
   let previewingId = null;
   let loadingVoiceId = null;
   let gUtter = null;
-  const packBuffers = new Map(); // voiceId -> Promise<AudioBuffer>
+  const packBuffers = new Map();
 
   const voiceSheet = $('#voiceSheet');
   const V = state.voice;
@@ -493,8 +831,7 @@
   }
   if (hasSysTTS) { loadSystemVoices(); speechSynthesis.onvoiceschanged = loadSystemVoices; }
 
-  // 优先加载静态离线高品质人声包（线上 GitHub Pages / 手机离线均可直接使用）
-  fetch('voices/manifest.json?v=7').then((r) => (r.ok ? r.json() : null)).then((pack) => {
+  fetch('voices/manifest.json?v=8').then((r) => (r.ok ? r.json() : null)).then((pack) => {
     if (pack && Array.isArray(pack.voices) && pack.voices.length) {
       packMode = true;
       voiceList = pack.voices;
@@ -539,7 +876,6 @@
     if (!voiceMeta || !voiceMeta.clips) return null;
     const k = normTxt(text);
     if (voiceMeta.clips[k]) return voiceMeta.clips[k];
-    // 兼容认知洗牌带引导前缀的情况，匹配后半段小景词
     const parts = String(text).split('……');
     if (parts.length > 1) {
       const k2 = normTxt(parts[parts.length - 1]);
@@ -696,6 +1032,7 @@
     }
     updateVoiceUI();
     voiceSheet.classList.remove('hidden');
+    pushOverlayHistory();
   }
   function closeVoiceSheet() {
     if (previewingId) stopVoice();
@@ -707,22 +1044,25 @@
   }
   $('#voiceBar').addEventListener('click', (e) => {
     if (e.target.closest('#btnQuickPreview')) return;
-    openVoiceSheet();
+    haptic('tap'); openVoiceSheet();
   });
   $('#voiceBar').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openVoiceSheet(); }
   });
   $('#btnQuickPreview').addEventListener('click', (e) => {
     e.stopPropagation();
+    haptic('tap');
     previewVoice(curVoiceMeta().id);
   });
-  $('#btnOpenVoice').addEventListener('click', openVoiceSheet);
+  $('#btnOpenVoice').addEventListener('click', () => { haptic('tap'); openVoiceSheet(); });
   $('#btnVoiceClose').addEventListener('click', closeVoiceSheet);
   voiceSheet.addEventListener('click', (e) => { if (e.target === voiceSheet) closeVoiceSheet(); });
+  enableSheetDrag(voiceSheet, closeVoiceSheet);
 
   $('#voiceGrid').addEventListener('click', (e) => {
     const card = e.target.closest('.vcard');
     if (!card) return;
+    haptic('tap');
     const vid = card.dataset.vid;
     V.id = vid;
     save();
@@ -731,6 +1071,7 @@
   $('#voiceSpeedSeg').addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn');
     if (!b) return;
+    haptic('tap');
     V.speed = b.dataset.speed;
     save();
     updateVoiceUI();
@@ -743,7 +1084,7 @@
     updateVoiceUI();
   });
 
-  /* ---------- 冥想引导 ---------- */
+  /* ---------- 入梦引导 ---------- */
   $('#guideList').innerHTML = GUIDES.map((g) => `
     <button class="guide-card" data-id="${g.id}">
       <span class="emo">${g.emo}</span>
@@ -766,9 +1107,18 @@
       ...words.slice(1).map((w) => [SHUFFLE_LEADS[(Math.random() * SHUFFLE_LEADS.length) | 0] + '……' + w, 12])];
   }
 
+  function closeGuidePlayer() {
+    guideStop();
+    if (stopAfterGuide) { stopAfterGuide = false; cancelTimer(); }
+    $('#guidePlayer').classList.add('hidden');
+    $('#voiceBar').classList.remove('hidden');
+    $('#guideList').classList.remove('hidden');
+  }
+
   $('#guideList').addEventListener('click', (e) => {
     const c = e.target.closest('.guide-card');
     if (!c) return;
+    haptic('tap');
     stopVoice();
     const g = GUIDES.find((x) => x.id === c.dataset.id);
     guide = { ...g, steps: g.dynamic ? shuffleSteps() : g.steps };
@@ -777,27 +1127,48 @@
     $('#guideList').classList.add('hidden');
     $('#guidePlayer').classList.remove('hidden');
     $('#guideTitle').textContent = g.name;
+    pushOverlayHistory();
     showStep(false);
     guidePlay();
   });
-  $('#btnGuideBack').addEventListener('click', () => {
-    guideStop();
-    $('#guidePlayer').classList.add('hidden');
-    $('#voiceBar').classList.remove('hidden');
-    $('#guideList').classList.remove('hidden');
-  });
-  $('#btnGuidePlay').addEventListener('click', () => (gPlaying ? guidePause() : guidePlay()));
-  $('#btnGuidePrev').addEventListener('click', () => { if (gIdx > 0) { gIdx--; restartStep(); } });
-  $('#btnGuideNext').addEventListener('click', () => { if (gIdx < guide.steps.length - 1) { gIdx++; restartStep(); } else guideEnd(); });
+  $('#btnGuideBack').addEventListener('click', () => { haptic('tap'); closeGuidePlayer(); });
+  $('#btnGuidePlay').addEventListener('click', () => { haptic('tap'); gPlaying ? guidePause() : guidePlay(); });
+  $('#btnGuidePrev').addEventListener('click', () => { if (gIdx > 0) { haptic('tap'); gIdx--; restartStep(); } });
+  $('#btnGuideNext').addEventListener('click', () => { haptic('tap'); if (gIdx < guide.steps.length - 1) { gIdx++; restartStep(); } else guideEnd(); });
+
+  // 冥想句段卡片支持左右轻滑切换上一句/下一句
+  (function bindGuideSwipe() {
+    const area = $('#guideSwipeArea');
+    let sx = 0, sy = 0;
+    area.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    }, { passive: true });
+    area.addEventListener('touchend', (e) => {
+      if (!guide || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0) {
+          haptic('tap');
+          if (gIdx < guide.steps.length - 1) { gIdx++; restartStep(); } else guideEnd();
+        } else if (gIdx > 0) {
+          haptic('tap');
+          gIdx--; restartStep();
+        }
+      }
+    }, { passive: true });
+  })();
 
   function showStep(fade = true) {
     const el = $('#guideStep');
     const set = () => {
       el.textContent = guide.steps[gIdx][0];
       el.classList.remove('fading');
+      $('#guideCounter').textContent = guide.dynamic ? `第 ${gIdx + 1} 景` : `${gIdx + 1} / ${guide.steps.length}`;
       $('#guideBarFill').style.width = guide.dynamic ? '100%' : ((gIdx + 1) / guide.steps.length * 100) + '%';
     };
-    if (fade) { el.classList.add('fading'); setTimeout(set, 600); } else set();
+    if (fade) { el.classList.add('fading'); setTimeout(set, 480); } else set();
   }
   function runStep() {
     clearTimeout(gTimer);
@@ -816,9 +1187,9 @@
     if (gIdx >= guide.steps.length - 1) return guideEnd();
     gIdx++;
     showStep();
-    setTimeout(runStep, 600);
+    setTimeout(runStep, 500);
   }
-  function restartStep() { showStep(); if (gPlaying) setTimeout(runStep, 600); else stopVoice(); }
+  function restartStep() { showStep(); if (gPlaying) setTimeout(runStep, 500); else stopVoice(); }
   function guidePlay() { gPlaying = true; syncWakeLock(); $('#btnGuidePlay').textContent = '❚❚'; runStep(); }
   function guidePause() {
     gPlaying = false; syncWakeLock(); clearTimeout(gTimer);
@@ -830,7 +1201,25 @@
     guidePause();
     const bye = '今夜就到这里。不必起身，愿你随夜色安眠。晚安。';
     $('#guideStep').textContent = bye;
-    speak(bye);
+    speak(bye, {
+      onDone: () => {
+        if (stopAfterGuide) {
+          stopAfterGuide = false;
+          // 温柔 6 秒渐隐停止全部背景自然声
+          let step = 12;
+          const fadeOut = setInterval(() => {
+            step--;
+            SleepAudio.setFade(Math.pow(Math.max(0, step) / 12, 2));
+            if (step <= 0) {
+              clearInterval(fadeOut);
+              pauseAll();
+              cancelTimer();
+              render();
+            }
+          }, 500);
+        }
+      },
+    });
   }
 
   /* ---------- 快捷键 ---------- */
@@ -838,7 +1227,8 @@
     if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     if (e.key === 'd' || e.key === 'D') dim.classList.contains('hidden') ? openDim() : closeDim();
-    if (e.key === 'Escape') { closeDim(); sheet.classList.add('hidden'); closeVoiceSheet(); closePresetSheet(); }
+    if (e.key === 'r' || e.key === 'R') randomHarmonicMix();
+    if (e.key === 'Escape') { closeDim(); closeTimerSheet(); closeVoiceSheet(); closePresetSheet(); }
   });
 
   render();
