@@ -2,17 +2,18 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1026" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#060919" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="静夜" />
+  <meta name="format-detection" content="telephone=no" />
   <meta name="description" content="静夜 · 离线助眠：实时天籁混音、舒缓调息、高质感伴眠人声与安眠定时。" />
   <title>静夜 · 助眠</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon.svg" />
-  <link rel="stylesheet" href="css/style.css?v=7" />
+  <link rel="stylesheet" href="css/style.css?v=8" />
 </head>
 <body>
   <canvas id="stars" aria-hidden="true"></canvas>
@@ -28,14 +29,24 @@
         </div>
       </div>
       <div class="top-actions">
+        <button class="icon-btn" id="btnRandom" title="随心一景 (R)" aria-label="随心一景">🎲</button>
         <button class="icon-btn" id="btnDim" title="熄灯 (D)" aria-label="熄灯">🌑</button>
       </div>
     </header>
 
     <!-- 页面 -->
-    <main>
-      <!-- 声音 -->
-      <section class="page active" id="page-sounds" aria-label="声音">
+    <main id="mainStage">
+      <!-- 听雨 -->
+      <section class="page active" id="page-sounds" aria-label="听雨">
+        <!-- 手机睡前一键入眠卡 -->
+        <div class="sleep-hero" id="sleepHero">
+          <div class="sleep-hero-l">
+            <div class="sleep-hero-title">🌙 今夜安眠</div>
+            <div class="sleep-hero-sub" id="sleepHeroSub">一键起雨 · 定时 30 分钟渐隐 · 安心入睡</div>
+          </div>
+          <button class="hero-btn" id="btnQuickSleep" type="button">一键入眠</button>
+        </div>
+
         <div class="section-head">
           <h2>夜色场景</h2>
           <button class="text-btn" id="btnSavePreset">＋ 留存此刻</button>
@@ -43,15 +54,18 @@
         <div class="presets" id="presets"></div>
 
         <div class="section-head">
-          <h2>天籁混音 <small>轻点即响，随心叠合</small></h2>
-          <button class="text-btn" id="btnClearAll">归于静默</button>
+          <h2>天籁混音 <small>轻点叠合 · 长按独听</small></h2>
+          <div class="head-actions">
+            <button class="filter-chip hidden" id="btnFilterActive" type="button">只看在听</button>
+            <button class="text-btn" id="btnClearAll">归于静默</button>
+          </div>
         </div>
         <div class="sound-grid" id="soundGrid"></div>
-        <p class="hint">一切声响皆于此刻实时化生，不依网络，雨落浪涌皆不重样。</p>
+        <p class="hint">一切声响皆于此刻实时化生，不依网络。左右滑播放条可快速切换夜色场景。</p>
       </section>
 
-      <!-- 呼吸 -->
-      <section class="page" id="page-breath" aria-label="呼吸">
+      <!-- 调息 -->
+      <section class="page" id="page-breath" aria-label="调息">
         <div class="breath-patterns" id="breathPatterns"></div>
         <div class="breath-stage">
           <div class="breath-ring" id="breathRing">
@@ -78,13 +92,13 @@
         </div>
         <div class="toggles">
           <label class="switch"><input type="checkbox" id="breathTone" checked /><span></span>提示音</label>
-          <label class="switch"><input type="checkbox" id="breathVibrate" /><span></span>振动</label>
+          <label class="switch"><input type="checkbox" id="breathVibrate" /><span></span>触觉节律</label>
         </div>
         <p class="breath-progress" id="breathProgress"></p>
       </section>
 
-      <!-- 冥想 -->
-      <section class="page" id="page-guide" aria-label="冥想">
+      <!-- 入梦 -->
+      <section class="page" id="page-guide" aria-label="入梦">
         <div class="voice-bar" id="voiceBar" role="button" tabindex="0">
           <div class="voice-bar-l">
             <span class="voice-ico">🎙</span>
@@ -100,10 +114,14 @@
         </div>
         <div class="guide-list" id="guideList"></div>
         <div class="guide-player hidden" id="guidePlayer">
-          <button class="text-btn back" id="btnGuideBack">‹ 返回</button>
+          <div class="guide-top">
+            <button class="text-btn back" id="btnGuideBack">‹ 返回</button>
+            <span class="guide-counter" id="guideCounter"></span>
+          </div>
           <h2 id="guideTitle"></h2>
-          <div class="guide-step-wrap">
+          <div class="guide-step-wrap" id="guideSwipeArea">
             <p class="guide-step" id="guideStep"></p>
+            <span class="swipe-hint">左右轻滑切换句段</span>
           </div>
           <div class="guide-bar"><div id="guideBarFill"></div></div>
           <div class="guide-controls">
@@ -115,25 +133,25 @@
             <label class="switch"><input type="checkbox" id="guideVoice" checked /><span></span>轻声伴读</label>
             <button class="pill-btn" id="btnOpenVoice" type="button">🎙 <span id="playerVoiceName">择声</span></button>
           </div>
-          <p class="hint">若喜雨声或炉火相伴，可于「听雨」中开启，与人声相融。</p>
+          <p class="hint">若喜雨声或炉火相伴，可于「听雨」中开启，人声起时雨声会自动轻退。</p>
         </div>
       </section>
     </main>
 
-    <!-- 底部播放条 -->
-    <div class="player-bar">
+    <!-- 底部悬浮播放条（支持左右轻滑切场景） -->
+    <div class="player-bar" id="playerBar">
       <button class="play-all" id="btnPlayAll" aria-label="播放/暂停全部">▶</button>
       <div class="player-info">
         <div id="nowPlaying">尚未起音 · 轻触 ▶ 听一场雨</div>
         <input type="range" id="masterVol" min="0" max="100" value="70" aria-label="总音量" />
       </div>
-      <button class="timer-btn" id="btnTimer" aria-label="睡眠定时">
+      <button class="timer-btn" id="btnTimer" aria-label="安眠定时">
         <span>⏱</span><span id="timerLabel">定时</span>
       </button>
     </div>
 
     <!-- 底部导航 -->
-    <nav class="tabbar">
+    <nav class="tabbar" aria-label="主导航">
       <button class="tab active" data-page="sounds"><span>🌧</span>听雨</button>
       <button class="tab" data-page="breath"><span>🫧</span>调息</button>
       <button class="tab" data-page="guide"><span>🧘</span>入梦</button>
@@ -143,8 +161,13 @@
   <!-- 定时弹窗 -->
   <div class="sheet-mask hidden" id="timerSheet">
     <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <h3>安眠定时</h3>
       <p class="sheet-sub">临近尾声时，声息会如潮水般悄然退去，不惊清梦</p>
+      <div class="timer-running hidden" id="timerRunningBar">
+        <span>尚余 <b id="timerSheetRem">00:00</b></span>
+        <button class="pill-btn" id="btnTimerPlus10" type="button">＋10 分钟</button>
+      </div>
       <div class="chip-row" id="timerChips">
         <button class="chip" data-min="15">15 分钟</button>
         <button class="chip" data-min="30">30 分钟</button>
@@ -153,7 +176,8 @@
         <button class="chip" data-min="90">1.5 小时</button>
         <button class="chip" data-min="120">2 小时</button>
       </div>
-      <label class="custom-min">自定 <input type="number" id="timerCustom" min="1" max="600" placeholder="分钟" /> 分钟
+      <button class="chip end-guide-chip hidden" id="btnTimerEndGuide" type="button">✨ 随本篇入梦引导结束时渐隐息声</button>
+      <label class="custom-min">自定 <input type="number" id="timerCustom" min="1" max="600" inputmode="numeric" placeholder="分钟" /> 分钟
         <button class="text-btn" id="btnTimerCustom">定下</button></label>
       <label class="custom-min">渐隐时长
         <select id="fadeLen">
@@ -173,10 +197,11 @@
   <!-- 人声选择弹窗 -->
   <div class="sheet-mask hidden" id="voiceSheet">
     <div class="sheet voice-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-head">
         <div>
           <h3>择一温柔声线，伴你入眠</h3>
-          <p class="sheet-sub" id="voiceSheetSub">轻触卡片即可试听，已臻选七种温润自然人声</p>
+          <p class="sheet-sub" id="voiceSheetSub">轻触卡片即可试听，已内置高质感离线人声</p>
         </div>
         <button class="text-btn" id="btnVoiceClose">完成</button>
       </div>
@@ -198,6 +223,7 @@
   <!-- 留存场景弹窗 -->
   <div class="sheet-mask hidden" id="presetSheet">
     <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <h3>留存此刻夜色</h3>
       <p class="sheet-sub" id="presetPreview"></p>
       <input type="text" id="presetNameInput" class="text-input" maxlength="12" placeholder="为这一刻起个名字，如：枕月听雨" autocomplete="off" />
@@ -208,17 +234,19 @@
     </div>
   </div>
 
-  <!-- 暗屏模式 -->
+  <!-- OLED 熄灯防误触模式 -->
   <div class="dim hidden" id="dimLayer">
-    <div class="dim-clock" id="dimClock"></div>
-    <div class="dim-sub" id="dimSub"></div>
-    <div class="dim-tip">轻触任意处，重回微光</div>
+    <div class="dim-inner" id="dimInner">
+      <div class="dim-clock" id="dimClock"></div>
+      <div class="dim-sub" id="dimSub"></div>
+    </div>
+    <div class="dim-tip" id="dimTip">双击或长按退出 · 上下滑调微光</div>
   </div>
 
   <div class="toast" id="toast"></div>
 
-  <script src="js/audio.js?v=7"></script>
-  <script src="js/data.js?v=7"></script>
-  <script src="js/app.js?v=7"></script>
+  <script src="js/audio.js?v=8"></script>
+  <script src="js/data.js?v=8"></script>
+  <script src="js/app.js?v=8"></script>
 </body>
 </html>

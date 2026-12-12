@@ -1,8 +1,8 @@
 /* 静夜 · Service Worker：代码网络优先(防旧缓存) + 离线音频包缓存优先(省流秒开) */
-const CACHE = 'jingye-v7';
+const CACHE = 'jingye-v8';
 const ASSETS = [
-  './', 'index.html', 'css/style.css?v=7', 'js/audio.js?v=7', 'js/data.js?v=7', 'js/app.js?v=7',
-  'manifest.webmanifest', 'icons/icon.svg', 'voices/manifest.json?v=7',
+  './', 'index.html', 'css/style.css?v=8', 'js/audio.js?v=8', 'js/data.js?v=8', 'js/app.js?v=8',
+  'manifest.webmanifest', 'icons/icon.svg', 'voices/manifest.json?v=8',
 ];
 
 self.addEventListener('install', (e) => {
