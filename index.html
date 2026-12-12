@@ -4,12 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1026" />
-  <meta name="description" content="静夜：听雨、听海、跟着呼吸，安安稳稳睡一觉。不联网也能用。" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="静夜" />
+  <meta name="description" content="静夜 · 离线助眠：实时天籁混音、舒缓调息、高质感伴眠人声与安眠定时。" />
   <title>静夜 · 助眠</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon.svg" />
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/style.css?v=7" />
 </head>
 <body>
   <canvas id="stars" aria-hidden="true"></canvas>
@@ -86,8 +89,8 @@
           <div class="voice-bar-l">
             <span class="voice-ico">🎙</span>
             <div>
-              <div class="voice-bar-title">伴眠声线：<b id="curVoiceName">晓晓 · 温柔女声</b></div>
-              <div class="voice-bar-sub" id="curVoiceSub">自然人声 · 舒缓语速 · 柔声已开</div>
+              <div class="voice-bar-title">伴眠声线：<b id="curVoiceName">云希 · 深夜播客</b></div>
+              <div class="voice-bar-sub" id="curVoiceSub">高质感人声 · 舒缓语速 · 柔声已开</div>
             </div>
           </div>
           <div class="voice-bar-r">
@@ -121,7 +124,7 @@
     <div class="player-bar">
       <button class="play-all" id="btnPlayAll" aria-label="播放/暂停全部">▶</button>
       <div class="player-info">
-        <div id="nowPlaying">未播放</div>
+        <div id="nowPlaying">尚未起音 · 轻触 ▶ 听一场雨</div>
         <input type="range" id="masterVol" min="0" max="100" value="70" aria-label="总音量" />
       </div>
       <button class="timer-btn" id="btnTimer" aria-label="睡眠定时">
@@ -192,6 +195,19 @@
     </div>
   </div>
 
+  <!-- 留存场景弹窗 -->
+  <div class="sheet-mask hidden" id="presetSheet">
+    <div class="sheet">
+      <h3>留存此刻夜色</h3>
+      <p class="sheet-sub" id="presetPreview"></p>
+      <input type="text" id="presetNameInput" class="text-input" maxlength="12" placeholder="为这一刻起个名字，如：枕月听雨" autocomplete="off" />
+      <div class="sheet-actions">
+        <button class="text-btn" id="btnPresetCancel">暂不留存</button>
+        <button class="primary-btn" id="btnPresetConfirm">留存此刻</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 暗屏模式 -->
   <div class="dim hidden" id="dimLayer">
     <div class="dim-clock" id="dimClock"></div>
@@ -201,8 +217,8 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="js/audio.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/audio.js?v=7"></script>
+  <script src="js/data.js?v=7"></script>
+  <script src="js/app.js?v=7"></script>
 </body>
 </html>

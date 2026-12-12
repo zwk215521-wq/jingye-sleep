@@ -1,7 +1,7 @@
 {
   "name": "静夜 · 助眠",
   "short_name": "静夜",
-  "description": "听雨、听海、跟着呼吸，安安稳稳睡一觉。不联网也能用。",
+  "description": "静夜 · 离线助眠：实时天籁混音、舒缓调息、高质感伴眠人声与安眠定时。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
