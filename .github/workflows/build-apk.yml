@@ -87,8 +87,8 @@ jobs:
                   applicationId "com.jingye.sleep"
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0.0"
+                  versionCode 2
+                  versionName "1.0.1"
               }
               buildTypes {
                   release {
@@ -112,6 +112,7 @@ jobs:
           cat << 'EOF' > android/app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <uses-permission android:name="android.permission.VIBRATE" />
               <application
@@ -229,10 +230,30 @@ jobs:
           import androidx.webkit.WebViewAssetLoader;
           import androidx.webkit.WebViewClientCompat;
 
+          import java.io.ByteArrayInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.util.HashMap;
+          import java.util.Locale;
+          import java.util.Map;
+
           public class MainActivity extends AppCompatActivity {
-              private static final String APP_URL = "https://appassets.androidplatform.net/www/index.html";
+              private static final String APP_URL = "https://appassets.androidplatform.net/assets/www/index.html";
               private WebView webView;
               private long lastBackTime = 0L;
+
+              private static String guessMime(String path) {
+                  String p = path.toLowerCase(Locale.US);
+                  if (p.endsWith(".html")) return "text/html";
+                  if (p.endsWith(".css")) return "text/css";
+                  if (p.endsWith(".js")) return "application/javascript";
+                  if (p.endsWith(".json")) return "application/json";
+                  if (p.endsWith(".webmanifest")) return "application/manifest+json";
+                  if (p.endsWith(".svg")) return "image/svg+xml";
+                  if (p.endsWith(".mp3")) return "audio/mpeg";
+                  if (p.endsWith(".png")) return "image/png";
+                  return "application/octet-stream";
+              }
 
               @SuppressLint("SetJavaScriptEnabled")
               @Override
@@ -261,16 +282,38 @@ jobs:
                   settings.setAllowFileAccess(false);
                   settings.setAllowContentAccess(false);
                   settings.setTextZoom(100);
+                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
                   final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
-                          .addPathHandler("/www/", new WebViewAssetLoader.AssetsPathHandler(this))
+                          .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                           .build();
 
                   webView.setWebViewClient(new WebViewClientCompat() {
                       @Nullable
                       @Override
                       public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                          return assetLoader.shouldInterceptRequest(request.getUrl());
+                          String host = request.getUrl().getHost();
+                          if ("appassets.androidplatform.net".equals(host)) {
+                              String path = request.getUrl().getPath();
+                              if (path != null && path.startsWith("/assets/")) {
+                                  String assetRel = path.substring("/assets/".length());
+                                  try {
+                                      InputStream is = getAssets().open(assetRel);
+                                      String mime = guessMime(assetRel);
+                                      String encoding = (mime.startsWith("text/") || mime.contains("json") || mime.contains("javascript") || mime.contains("svg"))
+                                              ? "UTF-8" : null;
+                                      Map<String, String> headers = new HashMap<>();
+                                      headers.put("Cache-Control", "no-store");
+                                      return new WebResourceResponse(mime, encoding, 200, "OK", headers, is);
+                                  } catch (IOException ignored) {
+                                      return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
+                                  }
+                              }
+                              WebResourceResponse resp = assetLoader.shouldInterceptRequest(request.getUrl());
+                              if (resp != null) return resp;
+                              return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content", null, new ByteArrayInputStream(new byte[0]));
+                          }
+                          return super.shouldInterceptRequest(view, request);
                       }
 
                       @Override
@@ -325,22 +368,22 @@ jobs:
         run: gradle assembleRelease --no-daemon
 
       - name: Prepare APK output
-        run: cp android/app/build/outputs/apk/release/app-release.apk jingye-sleep-v1.0.0.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk jingye-sleep-v1.0.1.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: jingye-sleep-apk
-          path: jingye-sleep-v1.0.0.apk
+          path: jingye-sleep-v1.0.1.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 jingye-sleep-v1.0.0.apk --clobber
+          if gh release view v1.0.1 >/dev/null 2>&1; then
+            gh release upload v1.0.1 jingye-sleep-v1.0.1.apk --clobber
           else
-            gh release create v1.0.0 jingye-sleep-v1.0.0.apk \
-              --title "静夜 · 助眠 v1.0.0 (独立安卓安装包)" \
-              --notes "完全离线独立安卓 App，内置 12 种实时天籁自然声与 3 套高质感离线中文人声包（云希深夜播客、晓晓温柔女声、晓臻软糯轻语），支持一键入眠、手势切换、OLED 熄灯防误触与息屏伴眠。"
+            gh release create v1.0.1 jingye-sleep-v1.0.1.apk \
+              --title "静夜 · 助眠 v1.0.1 (修复离线加载)" \
+              --notes "修复离线资源路径映射导致打开提示无法连接网络的问题；完全离线直读内置资产与 3 套高质感中文人声包，可直接覆盖安装。"
           fi
