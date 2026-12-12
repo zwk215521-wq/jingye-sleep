@@ -9,9 +9,9 @@
   const state = Object.assign({
     mix: {}, master: 0.7, userPresets: [], fadeLen: 10,
     breath: { pattern: '478', dur: 3, tone: true, vib: false }, guideVoice: true,
-    voice: { id: 'zh-CN-XiaoxiaoNeural', speed: 'normal', warm: true },
+    voice: { id: 'yunxi', speed: 'normal', warm: true },
   }, JSON.parse(localStorage.getItem(KEY) || '{}'));
-  state.voice = Object.assign({ id: 'zh-CN-XiaoxiaoNeural', speed: 'normal', warm: true }, state.voice);
+  state.voice = Object.assign({ id: 'yunxi', speed: 'normal', warm: true }, state.voice);
   const save = () => localStorage.setItem(KEY, JSON.stringify(state));
   let paused = true; // 打开时不自动播放（浏览器也不允许）
 
@@ -367,27 +367,32 @@
   }
   renderBreath();
 
-  /* ---------- 人声引擎与选择 ---------- */
+  /* ---------- 人声引擎与选择（优先静态离线高品质人声包，兜底本地服务/系统语音） ---------- */
   const hasSysTTS = 'speechSynthesis' in window;
   const SPEED_LABEL = { slow: '更慢语速', normal: '舒缓语速', fast: '正常语速' };
+  const CLIP_RATE = { slow: 0.92, normal: 1.0, fast: 1.08 };
   const SYS_RATE = { slow: 0.72, normal: 0.84, fast: 0.98 };
   const voiceAudio = new Audio();
   voiceAudio.preload = 'auto';
 
-  let neuralMode = false;
+  let packMode = false;   // 静态高品质音频包（GitHub Pages & 手机离线均可用）
+  let neuralMode = false; // 本地 Python server.py 实时合成
   let voiceList = [];
   let sysVoices = [];
   let voiceReqSeq = 0;
   let voiceSpeaking = false;
   let previewingId = null;
+  let loadingVoiceId = null;
   let gUtter = null;
+  const packBuffers = new Map(); // voiceId -> Promise<AudioBuffer>
 
   const voiceSheet = $('#voiceSheet');
   const V = state.voice;
+  const normTxt = (s) => String(s || '').replace(/……/g, '，').replace(/\s+/g, '');
 
   function curVoiceMeta() {
     return voiceList.find((v) => v.id === V.id) || voiceList[0] || {
-      id: V.id, name: '默认人声', tag: '中文', desc: '',
+      id: V.id, name: '云希', tag: '深夜播客', desc: '',
     };
   }
   function updateVoiceUI() {
@@ -395,24 +400,27 @@
     const label = m.tag ? `${m.name} · ${m.tag}` : m.name;
     $('#curVoiceName').textContent = label;
     $('#playerVoiceName').textContent = m.name;
-    const modeTxt = neuralMode ? '自然人声' : '系统语音';
-    const warmTxt = neuralMode ? (V.warm ? ' · 柔声已开' : ' · 原声') : '';
+    const hiq = packMode || neuralMode;
+    const modeTxt = packMode ? '高质感人声' : (neuralMode ? '自然人声' : '系统语音');
+    const warmTxt = hiq ? (V.warm ? ' · 柔声已开' : ' · 原声') : '';
     $('#curVoiceSub').textContent = `${modeTxt} · ${SPEED_LABEL[V.speed] || '舒缓语速'}${warmTxt}`;
-    $('#btnQuickPreview').textContent = previewingId ? '止声' : '轻试一语';
-    $('#btnQuickPreview').classList.toggle('playing', !!previewingId);
+    $('#btnQuickPreview').textContent = loadingVoiceId ? '载入中…' : (previewingId ? '止声' : '轻试一语');
+    $('#btnQuickPreview').classList.toggle('playing', !!(previewingId || loadingVoiceId));
 
     $$('#voiceSpeedSeg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.speed === V.speed));
     $('#voiceWarm').checked = V.warm;
-    $('#voiceWarm').closest('.switch').classList.toggle('hidden', !neuralMode);
+    $('#voiceWarm').closest('.switch').classList.toggle('hidden', !hiq);
 
     $('#voiceGrid').innerHTML = voiceList.map((v) => {
       const on = v.id === m.id;
       const pv = previewingId === v.id;
+      const ld = loadingVoiceId === v.id;
+      const status = ld ? '◌ 正在载入声线…' : (pv ? '❚❚ 正在轻吟…' : '▶ 轻触择用并试听');
       return `
-        <button class="vcard ${on ? 'active' : ''} ${pv ? 'previewing' : ''}" data-vid="${escapeHtml(v.id)}">
+        <button class="vcard ${on ? 'active' : ''} ${pv || ld ? 'previewing' : ''}" data-vid="${escapeHtml(v.id)}">
           <div class="vcard-top"><b>${escapeHtml(v.name)}</b><span class="vtag">${escapeHtml(v.tag || '中文')}</span></div>
           <p>${escapeHtml(v.desc || '')}</p>
-          <span class="vplay">${pv ? '❚❚ 正在轻吟…' : '▶ 轻触择用并试听'}</span>
+          <span class="vplay">${status}</span>
         </button>`;
     }).join('');
   }
@@ -422,7 +430,7 @@
     const all = speechSynthesis.getVoices();
     const zh = all.filter((v) => /zh|cmn|yue/i.test(v.lang) || /Chinese|中文|Xiaoxiao|Huihui|Kangkang|Yaoyao|Ting-Ting/i.test(v.name));
     sysVoices = zh;
-    if (!neuralMode) {
+    if (!packMode && !neuralMode) {
       voiceList = zh.map((v) => ({
         id: v.name,
         name: v.name.replace(/^Microsoft\s+/i, '').replace(/\s*Online.*$/i, '').replace(/\s*-\s*Chinese.*$/i, ''),
@@ -434,29 +442,66 @@
         V.id = best.id;
       }
       $('#voiceSheetSub').textContent = voiceList.length
-        ? '当前使用设备自带声线（于电脑运行本地服务时，可享七种自然人声）'
+        ? '当前使用设备自带声线'
         : '当前浏览器未检测到中文声线';
       updateVoiceUI();
     }
   }
   if (hasSysTTS) { loadSystemVoices(); speechSynthesis.onvoiceschanged = loadSystemVoices; }
 
-  // 仅在本地或非纯静态托管域名时尝试连接本地神经网络人声服务，避免 GitHub Pages 出现 404
-  const isStaticHost = /\.github\.io$|\.pages\.dev$|\.vercel\.app$|\.netlify\.app$/i.test(location.hostname);
-  if (!isStaticHost && location.protocol.startsWith('http')) {
-    fetch('api/voices').then((r) => (r.ok ? r.json() : null)).then((data) => {
-      if (data && data.neural && Array.isArray(data.voices) && data.voices.length) {
-        neuralMode = true;
-        voiceList = data.voices;
-        if (!voiceList.some((v) => v.id === V.id)) V.id = voiceList[0].id;
-        $('#voiceSheetSub').textContent = '轻触卡片即可试听，已臻选七种温润自然人声';
-        updateVoiceUI();
-      } else {
-        loadSystemVoices();
-      }
-    }).catch(() => loadSystemVoices());
-  } else {
-    loadSystemVoices();
+  // 优先加载静态离线高品质人声包（线上 GitHub Pages / 手机离线均可直接使用）
+  fetch('voices/manifest.json').then((r) => (r.ok ? r.json() : null)).then((pack) => {
+    if (pack && Array.isArray(pack.voices) && pack.voices.length) {
+      packMode = true;
+      voiceList = pack.voices;
+      if (!voiceList.some((v) => v.id === V.id)) V.id = voiceList[0].id;
+      $('#voiceSheetSub').textContent = '已内置高质感离线人声（含深夜播客男声与温柔女声），手机断网亦可聆听';
+      updateVoiceUI();
+      return;
+    }
+    tryLocalNeural();
+  }).catch(() => tryLocalNeural());
+
+  function tryLocalNeural() {
+    const isStaticHost = /\.github\.io$|\.pages\.dev$|\.vercel\.app$|\.netlify\.app$/i.test(location.hostname);
+    if (!isStaticHost && location.protocol.startsWith('http')) {
+      fetch('api/voices').then((r) => (r.ok ? r.json() : null)).then((data) => {
+        if (data && data.neural && Array.isArray(data.voices) && data.voices.length) {
+          neuralMode = true;
+          voiceList = data.voices;
+          if (!voiceList.some((v) => v.id === V.id)) V.id = voiceList[0].id;
+          $('#voiceSheetSub').textContent = '轻触卡片即可试听，已臻选七种温润自然人声';
+          updateVoiceUI();
+        } else {
+          loadSystemVoices();
+        }
+      }).catch(() => loadSystemVoices());
+    } else {
+      loadSystemVoices();
+    }
+  }
+
+  function loadPackBuffer(voiceMeta) {
+    if (packBuffers.has(voiceMeta.id)) return packBuffers.get(voiceMeta.id);
+    const p = fetch(voiceMeta.file)
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then((buf) => SleepAudio.decodeAudio(buf))
+      .catch((err) => { packBuffers.delete(voiceMeta.id); throw err; });
+    packBuffers.set(voiceMeta.id, p);
+    return p;
+  }
+
+  function findPackClip(voiceMeta, text) {
+    if (!voiceMeta || !voiceMeta.clips) return null;
+    const k = normTxt(text);
+    if (voiceMeta.clips[k]) return voiceMeta.clips[k];
+    // 兼容认知洗牌带引导前缀的情况，匹配后半段小景词
+    const parts = String(text).split('……');
+    if (parts.length > 1) {
+      const k2 = normTxt(parts[parts.length - 1]);
+      if (voiceMeta.clips[k2]) return voiceMeta.clips[k2];
+    }
+    return null;
   }
 
   function ttsUrl(text, voiceId = V.id) {
@@ -465,6 +510,11 @@
   }
   const prefetched = new Set();
   function prefetchVoice(text) {
+    if (packMode) {
+      const m = curVoiceMeta();
+      if (m && m.file) loadPackBuffer(m).catch(() => { });
+      return;
+    }
     if (!neuralMode || !state.guideVoice || !text) return;
     const u = ttsUrl(text);
     if (prefetched.has(u)) return;
@@ -476,6 +526,8 @@
     voiceReqSeq++;
     voiceSpeaking = false;
     previewingId = null;
+    loadingVoiceId = null;
+    SleepAudio.stopClip();
     voiceAudio.onended = null;
     voiceAudio.onerror = null;
     try { voiceAudio.pause(); voiceAudio.currentTime = 0; } catch (e) { }
@@ -511,10 +563,38 @@
     const { force = false, voiceId = V.id, onDone } = opts;
     if (!force && !state.guideVoice) { onDone && onDone(); return; }
     const seq = ++voiceReqSeq;
+    SleepAudio.stopClip();
     voiceAudio.onended = null;
     voiceAudio.onerror = null;
     try { voiceAudio.pause(); } catch (e) { }
     if (hasSysTTS) speechSynthesis.cancel();
+
+    if (packMode) {
+      const meta = voiceList.find((v) => v.id === voiceId) || voiceList[0];
+      const clip = findPackClip(meta, text);
+      if (meta && clip) {
+        voiceSpeaking = true;
+        if (!packBuffers.has(meta.id)) { loadingVoiceId = meta.id; updateVoiceUI(); }
+        Promise.all([SleepAudio.ready(), loadPackBuffer(meta)]).then(([, audioBuf]) => {
+          if (seq !== voiceReqSeq) return;
+          if (loadingVoiceId === meta.id) { loadingVoiceId = null; updateVoiceUI(); }
+          SleepAudio.playClip(audioBuf, clip[0], clip[1], {
+            rate: CLIP_RATE[V.speed] || 1.0,
+            warm: V.warm,
+            onDone: () => {
+              if (seq !== voiceReqSeq) return;
+              voiceSpeaking = false;
+              onDone && onDone();
+            },
+          });
+        }).catch(() => {
+          if (seq !== voiceReqSeq) return;
+          loadingVoiceId = null; updateVoiceUI();
+          speakSystem(text, seq, onDone);
+        });
+        return;
+      }
+    }
 
     if (neuralMode) {
       voiceSpeaking = true;
@@ -612,7 +692,8 @@
   });
 
   function shuffleSteps() {
-    const words = [...SHUFFLE_WORDS].sort(() => Math.random() - 0.5);
+    const pool = packMode ? SHUFFLE_WORDS.slice(0, 28) : SHUFFLE_WORDS;
+    const words = [...pool].sort(() => Math.random() - 0.5);
     return [['轻合双眼。接下来我会轻念一连串互不相干的小景，任由它们在脑海微光中浮现，模糊些亦无妨。', 10],
       ['先浮现第一幅……' + words[0], 12],
       ...words.slice(1).map((w) => [SHUFFLE_LEADS[(Math.random() * SHUFFLE_LEADS.length) | 0] + '……' + w, 12])];

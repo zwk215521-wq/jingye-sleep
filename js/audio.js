@@ -373,36 +373,95 @@ const SleepAudio = (() => {
     o.start(t); o.stop(t + len + 0.1);
   }
 
-  /* ---------- 冥想人声温暖柔声滤镜 ---------- */
-  let voiceAttached = false, voiceWarmShelf = null, voiceWarmLP = null;
-  function attachVoice(audioEl, warm = true) {
+  /* ---------- 冥想人声温暖柔声滤镜 & 离线片段播放 ---------- */
+  let voiceAttached = false, voiceWarmShelf = null, voiceWarmLP = null, voiceBus = null;
+  let warmEnabled = true;
+  let activeClipSrc = null, activeClipGain = null;
+
+  function ensureVoiceBus() {
     init();
+    if (voiceBus) return voiceBus;
+    voiceWarmShelf = ctx.createBiquadFilter();
+    voiceWarmShelf.type = 'lowshelf';
+    voiceWarmShelf.frequency.value = 240;
+    voiceWarmLP = ctx.createBiquadFilter();
+    voiceWarmLP.type = 'lowpass';
+    voiceWarmLP.Q.value = 0.6;
+    const vg = gain(1.0);
+    chain(voiceWarmShelf, voiceWarmLP, vg, fadeGain);
+    voiceBus = voiceWarmShelf;
+    setVoiceWarm(warmEnabled);
+    return voiceBus;
+  }
+
+  function attachVoice(audioEl, warm = true) {
+    warmEnabled = warm;
+    const bus = ensureVoiceBus();
     if (voiceAttached) { setVoiceWarm(warm); return; }
     try {
       const src = ctx.createMediaElementSource(audioEl);
-      voiceWarmShelf = ctx.createBiquadFilter();
-      voiceWarmShelf.type = 'lowshelf';
-      voiceWarmShelf.frequency.value = 240;
-      voiceWarmLP = ctx.createBiquadFilter();
-      voiceWarmLP.type = 'lowpass';
-      voiceWarmLP.Q.value = 0.6;
-      const vg = gain(0.95);
-      chain(src, voiceWarmShelf, voiceWarmLP, vg, fadeGain);
+      src.connect(bus);
       voiceAttached = true;
-      setVoiceWarm(warm);
     } catch (e) { /* 降级为元素直出 */ }
   }
+
   function setVoiceWarm(warm) {
-    if (!voiceAttached || !ctx) return;
+    warmEnabled = warm;
+    if (!voiceBus || !ctx) return;
     const t = ctx.currentTime;
     // 开启柔声：微微增暖低频、柔和衰减高频齿音，像耳边轻语
     voiceWarmShelf.gain.setTargetAtTime(warm ? 3.2 : 0, t, 0.08);
     voiceWarmLP.frequency.setTargetAtTime(warm ? 4600 : 18000, t, 0.08);
   }
 
+  function decodeAudio(arrayBuf) {
+    init();
+    return ctx.decodeAudioData(arrayBuf.slice(0));
+  }
+
+  function stopClip() {
+    if (activeClipSrc) {
+      const s = activeClipSrc, g = activeClipGain;
+      activeClipSrc = null; activeClipGain = null;
+      try {
+        if (g && ctx) {
+          g.gain.cancelScheduledValues(ctx.currentTime);
+          g.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
+        }
+        s.onended = null;
+        setTimeout(() => { try { s.stop(); } catch (e) { } }, 150);
+      } catch (e) { }
+    }
+  }
+
+  function playClip(audioBuf, start, dur, { rate = 1, warm = true, onDone } = {}) {
+    stopClip();
+    warmEnabled = warm;
+    const bus = ensureVoiceBus();
+    const s = ctx.createBufferSource();
+    s.buffer = audioBuf;
+    s.playbackRate.value = rate;
+    const g = gain(0);
+    const t = ctx.currentTime;
+    const playDur = Math.max(0.1, dur / rate);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(1, t + Math.min(0.04, playDur * 0.15));
+    g.gain.setValueAtTime(1, t + Math.max(0.04, playDur - 0.06));
+    g.gain.linearRampToValueAtTime(0, t + playDur);
+    s.connect(g).connect(bus);
+    activeClipSrc = s;
+    activeClipGain = g;
+    s.onended = () => {
+      if (activeClipSrc === s) { activeClipSrc = null; activeClipGain = null; }
+      onDone && onDone();
+    };
+    s.start(t, start, dur + 0.04);
+    return stopClip;
+  }
+
   return {
     init, ready, start, stop, setVol, setMaster, setFade, resetFade, tone,
-    attachVoice, setVoiceWarm,
+    attachVoice, setVoiceWarm, decodeAudio, playClip, stopClip,
     isOn: (id) => !!layers[id],
     active: () => Object.keys(layers).map((id) => ({ id, vol: layers[id].vol })),
     ids: Object.keys(SOUNDS),
