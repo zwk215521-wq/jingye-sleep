@@ -87,8 +87,8 @@ jobs:
                   applicationId "com.jingye.sleep"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "1.0.1"
+                  versionCode 3
+                  versionName "1.0.2"
               }
               buildTypes {
                   release {
@@ -368,22 +368,22 @@ jobs:
         run: gradle assembleRelease --no-daemon
 
       - name: Prepare APK output
-        run: cp android/app/build/outputs/apk/release/app-release.apk jingye-sleep-v1.0.1.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk jingye-sleep-v1.0.2.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: jingye-sleep-apk
-          path: jingye-sleep-v1.0.1.apk
+          path: jingye-sleep-v1.0.2.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.0.1 >/dev/null 2>&1; then
-            gh release upload v1.0.1 jingye-sleep-v1.0.1.apk --clobber
+          if gh release view v1.0.2 >/dev/null 2>&1; then
+            gh release upload v1.0.2 jingye-sleep-v1.0.2.apk --clobber
           else
-            gh release create v1.0.1 jingye-sleep-v1.0.1.apk \
-              --title "静夜 · 助眠 v1.0.1 (修复离线加载)" \
-              --notes "修复离线资源路径映射导致打开提示无法连接网络的问题；完全离线直读内置资产与 3 套高质感中文人声包，可直接覆盖安装。"
+            gh release create v1.0.2 jingye-sleep-v1.0.2.apk \
+              --title "静夜 · 助眠 v1.0.2 (时长交互全面优化)" \
+              --notes "移除全部原生系统下拉框与数字键盘输入；调息页升级为深色分段胶囊并新增实时剩余倒计时；安眠定时升级为自由触控滑块 + －5/＋5 微调 + －5/＋10 续时与渐隐时长分段胶囊，并修复续时后音量未恢复的问题。"
           fi
