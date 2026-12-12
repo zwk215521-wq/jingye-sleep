@@ -1233,8 +1233,8 @@
 
   render();
 
-  /* ---------- PWA 离线与自动更新 ---------- */
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  /* ---------- PWA 离线与自动更新（独立 App 内置离线资源时跳过 SW） ---------- */
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http') && location.hostname !== 'appassets.androidplatform.net') {
     let swReloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (swReloading) return;
