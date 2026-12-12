@@ -1,8 +1,8 @@
 /* 静夜 · Service Worker：缓存全部静态资源，实现完全离线 */
-const CACHE = 'jingye-v5';
+const CACHE = 'jingye-v6';
 const ASSETS = [
   './', 'index.html', 'css/style.css', 'js/audio.js', 'js/data.js', 'js/app.js',
-  'manifest.webmanifest', 'icons/icon.svg',
+  'manifest.webmanifest', 'icons/icon.svg', 'voices/manifest.json',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
