@@ -20,7 +20,7 @@
   let savedRaw = {};
   try { savedRaw = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { savedRaw = {}; }
   const state = Object.assign({
-    mix: {}, master: 0.7, userPresets: [], fadeLen: 10, dimAlpha: 0.36,
+    mix: {}, master: 0.7, userPresets: [], fadeLen: 10, timerMin: 30, dimAlpha: 0.36,
     breath: { pattern: '478', dur: 3, tone: true, vib: false }, guideVoice: true,
     voice: { id: 'yunxi', speed: 'normal', warm: true },
   }, savedRaw);
@@ -188,7 +188,7 @@
     let sx = 0, sy = 0, valid = false;
     stage.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
-      if (e.target.closest('.presets, input[type=range], select, #guideSwipeArea')) { valid = false; return; }
+      if (e.target.closest('.presets, .breath-seg, input[type=range], select, #guideSwipeArea')) { valid = false; return; }
       sx = e.touches[0].clientX; sy = e.touches[0].clientY; valid = true;
     }, { passive: true });
     stage.addEventListener('touchend', (e) => {
@@ -489,12 +489,39 @@
     navigator.mediaSession.setActionHandler('pause', () => { if (!paused) togglePlay(); });
   }
 
-  /* ---------- 安眠定时（支持 ＋10 分钟续时 & 随本篇入梦结束停止） ---------- */
+  /* ---------- 安眠定时（纯触控滑选 + 快捷胶囊 + 续时/减时 + 随本篇结束） ---------- */
   let timerEnd = 0, timerId = null, stopAfterGuide = false;
+  let draftTimerMin = Math.max(5, Math.min(180, Math.round((state.timerMin || 30) / 5) * 5));
   const sheet = $('#timerSheet');
-  $('#fadeLen').value = state.fadeLen;
+  const timerRange = $('#timerRange');
+
+  function fmtMinLabel(m) {
+    if (m < 60) return `${m} 分钟`;
+    const h = (m / 60) | 0, rem = m % 60;
+    return rem ? `${h} 小时 ${rem} 分` : `${h} 小时`;
+  }
+  function updateTimerDraftUI(min) {
+    draftTimerMin = Math.max(5, Math.min(180, min));
+    timerRange.value = draftTimerMin;
+    const pct = ((draftTimerMin - 5) / (180 - 5)) * 100;
+    timerRange.style.setProperty('--p', pct + '%');
+    $('#timerSliderVal').textContent = fmtMinLabel(draftTimerMin);
+    $('#btnTimerApply').textContent = `定下 ${fmtMinLabel(draftTimerMin)}`;
+    $$('#timerChips .chip').forEach((c) => c.classList.toggle('active', +c.dataset.min === draftTimerMin));
+  }
+  function updateFadeSegUI() {
+    $$('#fadeLenSeg .seg-btn').forEach((b) => b.classList.toggle('active', +b.dataset.fade === state.fadeLen));
+  }
+  updateFadeSegUI();
+  updateTimerDraftUI(draftTimerMin);
 
   function openTimerSheet() {
+    if (timerEnd) {
+      const remMin = Math.max(5, Math.min(180, Math.round((timerEnd - Date.now()) / 300000) * 5));
+      updateTimerDraftUI(remMin);
+    } else {
+      updateTimerDraftUI(state.timerMin || 30);
+    }
     syncTimerSheetUI();
     sheet.classList.remove('hidden');
     pushOverlayHistory();
@@ -504,9 +531,11 @@
     const running = !!timerEnd;
     $('#timerRunningBar').classList.toggle('hidden', !running);
     if (running) $('#timerSheetRem').textContent = fmt(timerEnd - Date.now());
+    $('#btnTimerCancel').textContent = (running || stopAfterGuide) ? '关闭定时' : '不设定时';
     const showEndGuide = !!(guide && !$('#guidePlayer').classList.contains('hidden') && !guide.dynamic);
     $('#btnTimerEndGuide').classList.toggle('hidden', !showEndGuide);
     $('#btnTimerEndGuide').classList.toggle('active', stopAfterGuide);
+    updateFadeSegUI();
   }
 
   $('#btnTimer').addEventListener('click', () => { haptic('tap'); openTimerSheet(); });
@@ -514,10 +543,55 @@
   sheet.addEventListener('click', (e) => { if (e.target === sheet) closeTimerSheet(); });
   enableSheetDrag(sheet, closeTimerSheet);
 
-  $('#fadeLen').addEventListener('change', (e) => { state.fadeLen = +e.target.value; save(); });
+  timerRange.addEventListener('input', () => {
+    updateTimerDraftUI(+timerRange.value);
+    haptic('tick');
+  });
+  $('#btnSliderMinus').addEventListener('click', () => {
+    haptic('tap');
+    updateTimerDraftUI(draftTimerMin - 5);
+  });
+  $('#btnSliderPlus').addEventListener('click', () => {
+    haptic('tap');
+    updateTimerDraftUI(draftTimerMin + 5);
+  });
+  $('#btnTimerApply').addEventListener('click', () => {
+    haptic('double');
+    stopAfterGuide = false;
+    state.timerMin = draftTimerMin;
+    save();
+    setTimer(draftTimerMin);
+    closeTimerSheet();
+  });
+  $('#fadeLenSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    haptic('tap');
+    state.fadeLen = +b.dataset.fade;
+    save();
+    updateFadeSegUI();
+    if (timerEnd) tickTimer();
+  });
   $('#timerChips').addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
-    if (c) { haptic('tap'); stopAfterGuide = false; setTimer(+c.dataset.min); closeTimerSheet(); }
+    if (!c) return;
+    haptic('tap');
+    stopAfterGuide = false;
+    const m = +c.dataset.min;
+    state.timerMin = m;
+    save();
+    updateTimerDraftUI(m);
+    setTimer(m);
+    closeTimerSheet();
+  });
+  $('#btnTimerMinus5').addEventListener('click', () => {
+    if (!timerEnd) return;
+    haptic('tap');
+    const nextEnd = Math.max(Date.now() + 60000, timerEnd - 5 * 60000);
+    timerEnd = nextEnd;
+    tickTimer();
+    syncTimerSheetUI();
+    toast('已缩短 5 分钟');
   });
   $('#btnTimerPlus10').addEventListener('click', () => {
     if (!timerEnd) return;
@@ -531,33 +605,34 @@
     haptic('tap');
     stopAfterGuide = !stopAfterGuide;
     if (stopAfterGuide) {
-      cancelTimer(true);
+      cancelTimer();
       $('#timerLabel').textContent = '篇末';
       $('#btnTimer').classList.add('on');
       toast('本篇入梦引导结束后，将缓缓渐隐息声');
     } else {
-      cancelTimer(true);
+      cancelTimer();
       toast('已取消随篇末停止');
     }
     syncTimerSheetUI();
     closeTimerSheet();
   });
-  $('#btnTimerCustom').addEventListener('click', () => {
-    const m = +$('#timerCustom').value;
-    if (m > 0) { haptic('tap'); stopAfterGuide = false; setTimer(m); closeTimerSheet(); } else toast('请填入想伴眠的分钟数');
-  });
   $('#btnTimerCancel').addEventListener('click', () => {
-    haptic('tap'); stopAfterGuide = false; cancelTimer(); toast('已取消安眠定时'); closeTimerSheet();
+    haptic('tap');
+    const had = !!(timerEnd || stopAfterGuide);
+    stopAfterGuide = false;
+    cancelTimer();
+    if (had) toast('已取消安眠定时');
+    closeTimerSheet();
   });
 
   function setTimer(min, silent = false) {
-    cancelTimer(true);
+    cancelTimer();
     timerEnd = Date.now() + min * 60000;
     if (paused && Object.keys(state.mix).length) { resumeAll(); render(); }
     timerId = setInterval(tickTimer, 1000);
     tickTimer();
-    $$('#timerChips .chip').forEach((c) => c.classList.toggle('active', +c.dataset.min === min));
-    if (!silent) toast(`${min} 分钟后悄然息声，尾声 ${Math.min(state.fadeLen, min)} 分钟渐隐`);
+    updateTimerDraftUI(min);
+    if (!silent) toast(`${fmtMinLabel(min)}后悄然息声，尾声 ${Math.min(state.fadeLen, min)} 分钟渐隐`);
   }
   function cancelTimer() {
     clearInterval(timerId); timerId = null; timerEnd = 0;
@@ -580,7 +655,12 @@
       $('#sleepHeroSub').textContent = `正在伴眠 · 尚余 ${fmt(rem)}，轻点右上角 🌑 熄灯`;
     }
     const fadeMs = state.fadeLen * 60000;
-    if (rem <= fadeMs) SleepAudio.setFade(Math.pow(Math.max(0, rem) / fadeMs, 2));
+    if (rem <= fadeMs) {
+      SleepAudio.setFade(Math.pow(Math.max(0, rem) / fadeMs, 2));
+    } else {
+      // 续时后若重新脱离渐隐窗口，柔和恢复满音量
+      SleepAudio.setFade(1);
+    }
     if (rem <= 0) {
       clearInterval(timerId); timerId = null;
       pauseAll(); stopBreath(); guideStop(); render();
@@ -672,16 +752,27 @@
     dim.addEventListener('pointercancel', () => clearTimeout(lp));
   })();
 
-  /* ---------- 调息引导 ---------- */
+  /* ---------- 调息引导（胶囊时长选择 + 实时倒计时进度） ---------- */
   const B = state.breath;
   const core = $('#breathCore');
-  let breathOn = false, breathTimers = [], breathStart = 0, rounds = 0;
+  let breathOn = false, breathTimers = [], breathClockId = null, breathStart = 0, rounds = 0;
   $('#breathPatterns').innerHTML = BREATH_PATTERNS.map((p) =>
     `<button class="bp" data-id="${p.id}"><b>${p.name}</b><span>${p.sub}</span></button>`).join('');
   const curPattern = () => BREATH_PATTERNS.find((p) => p.id === B.pattern) || BREATH_PATTERNS[0];
   function renderBreath() {
     $$('.bp').forEach((b) => b.classList.toggle('active', b.dataset.id === B.pattern));
+    $$('#breathDurSeg .seg-btn').forEach((b) => b.classList.toggle('active', +b.dataset.dur === B.dur));
     $('#breathDesc').textContent = curPattern().desc;
+  }
+  function updateBreathProgress() {
+    if (!breathOn || !rounds) return;
+    const elapsed = Date.now() - breathStart;
+    if (B.dur > 0) {
+      const rem = Math.max(0, B.dur * 60000 - elapsed);
+      $('#breathProgress').textContent = `第 ${rounds} 轮 · 尚余 ${fmt(rem)}`;
+    } else {
+      $('#breathProgress').textContent = `第 ${rounds} 轮 · 已行 ${fmt(elapsed)}`;
+    }
   }
   $('#breathPatterns').addEventListener('click', (e) => {
     const b = e.target.closest('.bp');
@@ -690,8 +781,13 @@
     B.pattern = b.dataset.id; save(); renderBreath();
     if (breathOn) { stopBreath(); startBreath(); }
   });
-  $('#breathDuration').value = B.dur;
-  $('#breathDuration').addEventListener('change', (e) => { B.dur = +e.target.value; save(); });
+  $('#breathDurSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    haptic('tap');
+    B.dur = +b.dataset.dur; save(); renderBreath();
+    if (breathOn) updateBreathProgress();
+  });
   $('#breathTone').checked = B.tone;
   $('#breathTone').addEventListener('change', (e) => { B.tone = e.target.checked; save(); });
   $('#breathVibrate').checked = B.vib;
@@ -701,14 +797,21 @@
   const later = (fn, ms) => breathTimers.push(setTimeout(fn, ms));
   function startBreath() {
     if (B.tone) SleepAudio.init();
-    breathOn = true; rounds = 0; breathStart = Date.now();
+    breathOn = true; rounds = 0; breathStart = Date.now() + 3000;
     syncWakeLock();
     $('#btnBreath').textContent = '收息';
     $('#breathPhase').textContent = '静心';
     $('#breathCount').textContent = '3';
+    $('#breathProgress').textContent = B.dur > 0 ? `即将开始 · 时长 ${B.dur} 分钟` : '即将开始 · 随心吐纳';
     later(() => ($('#breathCount').textContent = '2'), 1000);
     later(() => ($('#breathCount').textContent = '1'), 2000);
-    later(() => runPhase(0), 3000);
+    later(() => {
+      if (!breathOn) return;
+      breathStart = Date.now();
+      clearInterval(breathClockId);
+      breathClockId = setInterval(updateBreathProgress, 500);
+      runPhase(0);
+    }, 3000);
   }
   function runPhase(i) {
     if (!breathOn) return;
@@ -717,7 +820,7 @@
       const limit = B.dur * 60000;
       if (rounds > 0 && limit && Date.now() - breathStart >= limit) return finishBreath();
       rounds++;
-      $('#breathProgress').textContent = `第 ${rounds} 轮`;
+      updateBreathProgress();
     }
     const [kind, sec] = p.phases[i];
     $('#breathPhase').textContent = PHASE_TEXT[kind];
@@ -740,10 +843,12 @@
   function stopBreath() {
     breathOn = false;
     syncWakeLock();
+    clearInterval(breathClockId); breathClockId = null;
     breathTimers.forEach(clearTimeout); breathTimers = [];
     $('#btnBreath').textContent = '起息';
     $('#breathPhase').textContent = '静心';
     $('#breathCount').textContent = '';
+    $('#breathProgress').textContent = '';
     core.style.transitionDuration = '1.5s';
     core.style.transform = 'scale(.45)';
   }
@@ -831,7 +936,7 @@
   }
   if (hasSysTTS) { loadSystemVoices(); speechSynthesis.onvoiceschanged = loadSystemVoices; }
 
-  fetch('voices/manifest.json?v=8').then((r) => (r.ok ? r.json() : null)).then((pack) => {
+  fetch('voices/manifest.json?v=9').then((r) => (r.ok ? r.json() : null)).then((pack) => {
     if (pack && Array.isArray(pack.voices) && pack.voices.length) {
       packMode = true;
       voiceList = pack.voices;
